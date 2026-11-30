@@ -211,10 +211,17 @@ func (s *EmailSender) buildCodeMessage(ctx context.Context, target, code string)
 
 	var profile *model.AlumniProfile
 	if s.findRecipient != nil {
+		recipients := msg.GetTo()
+		if len(recipients) == 0 {
+			return nil, errors.New("email recipient is missing")
+		}
 		lookupCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
-		if match, err := s.findRecipient(lookupCtx, msg.GetTo()[0].Address); err == nil {
+		if match, err := s.findRecipient(lookupCtx, recipients[0].Address); err == nil {
 			profile = match
+		} else if !errors.Is(err, common.ErrAlumniNotFound) {
+			// 查询失败时回退通用称呼，但保留日志便于排查数据库或配置问题。
+			logger.Warn("alumni greeting lookup failed, fallback to generic greeting", zap.String("target", target), zap.Error(err))
 		}
 	}
 	msg.Subject(emailPlatformName + "登录验证码")
