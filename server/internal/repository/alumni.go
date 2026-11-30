@@ -37,6 +37,7 @@ type AlumniStore interface {
 	FindExistingByDedupKey(ctx context.Context, keys []do.AlumniDedupKey) (map[string]bool, error)
 	FindByMobile(ctx context.Context, mobile string) (*model.AlumniProfile, error)
 	FindByEmail(ctx context.Context, email string) (*model.AlumniProfile, error)
+	FindUniqueByEmail(ctx context.Context, email string) (*model.AlumniProfile, error)
 	UpdateMobile(ctx context.Context, id uint64, mobile string) error
 	UpdateEmail(ctx context.Context, id uint64, email string) error
 }
@@ -1201,6 +1202,26 @@ func (r *AlumniRepository) FindByEmail(ctx context.Context, email string) (*mode
 		return nil, err
 	}
 	return &profile, nil
+}
+
+// FindUniqueByEmail 仅在邮箱唯一匹配有效档案时返回邮件称呼所需字段。
+func (r *AlumniRepository) FindUniqueByEmail(ctx context.Context, email string) (*model.AlumniProfile, error) {
+	if r.db == nil {
+		return nil, common.ErrDatabaseUnavailable
+	}
+
+	var profiles []model.AlumniProfile
+	if err := activeAlumniQuery(r.db.WithContext(ctx)).
+		Select("name", "gender", "email").
+		Where("LOWER(alumni_profiles.email) = ?", strings.ToLower(email)).
+		Limit(2).Find(&profiles).Error; err != nil {
+		return nil, err
+	}
+	// MySQL 的排序规则也可能忽略重音符号，称呼只用于邮箱地址实际一致的情况。
+	if len(profiles) != 1 || profiles[0].Email == nil || !strings.EqualFold(*profiles[0].Email, email) {
+		return nil, common.ErrAlumniNotFound
+	}
+	return &profiles[0], nil
 }
 
 // UpdateMobile 更新校友手机号

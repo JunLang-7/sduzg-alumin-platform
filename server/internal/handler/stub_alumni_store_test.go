@@ -54,5 +54,8 @@ func (stubAlumniStore) FindByMobile(context.Context, string) (*model.AlumniProfi
 func (stubAlumniStore) FindByEmail(context.Context, string) (*model.AlumniProfile, error) {
 	return nil, common.ErrAlumniNotFound
 }
+func (stubAlumniStore) FindUniqueByEmail(context.Context, string) (*model.AlumniProfile, error) {
+	return nil, common.ErrAlumniNotFound
+}
 func (stubAlumniStore) UpdateMobile(context.Context, uint64, string) error { return nil }
 func (stubAlumniStore) UpdateEmail(context.Context, uint64, string) error  { return nil }

@@ -30,10 +30,11 @@ const (
 	maxLoginFailures   = 5
 	loginFailureWindow = 5 * time.Minute
 
-	codeSendInterval = 60 * time.Second
-	codeDailyMax     = 10
-	codeTTL          = 5 * time.Minute
-	emailSendTimeout = 15 * time.Second
+	codeSendInterval  = 60 * time.Second
+	codeDailyMax      = 10
+	codeTTL           = 5 * time.Minute
+	emailSendTimeout  = 15 * time.Second
+	emailPlatformName = "山大政管全球校友数字化平台与院史在线平台"
 )
 
 var (
@@ -153,6 +154,8 @@ type EmailSender struct {
 	Username string
 	Password string
 	FromName string
+
+	findRecipient func(context.Context, string) (*model.AlumniProfile, error)
 }
 
 func (s *EmailSender) Send(ctx context.Context, target, code string) error {
@@ -160,20 +163,13 @@ func (s *EmailSender) Send(ctx context.Context, target, code string) error {
 		logger.Warn("Email not configured", zap.String("target", target), zap.Error(err))
 		return err
 	}
-	fromName := sanitizeMailHeader(s.FromName)
-	if fromName == "" {
-		fromName = s.Username
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	msg := mail.NewMsg()
-	from := (&stdmail.Address{Name: fromName, Address: s.Username}).String()
-	if err := msg.From(from); err != nil {
-		return fmt.Errorf("set email sender: %w", err)
+	msg, err := s.buildCodeMessage(ctx, target, code)
+	if err != nil {
+		return err
 	}
-	if err := msg.To(sanitizeMailHeader(target)); err != nil {
-		return fmt.Errorf("set email recipient: %w", err)
-	}
-	msg.Subject("山东大学政治学与公共管理学院校友平台邮箱登录验证码")
-	msg.SetBodyString(mail.TypeTextPlain, buildEmailCodeBody(target, code))
 
 	options := []mail.Option{
 		mail.WithPort(s.Port),
@@ -191,15 +187,39 @@ func (s *EmailSender) Send(ctx context.Context, target, code string) error {
 	if err != nil {
 		return fmt.Errorf("create email client: %w", err)
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	sendCtx, cancel := context.WithTimeout(ctx, emailSendTimeout)
 	defer cancel()
 	if err := client.DialAndSendWithContext(sendCtx, msg); err != nil {
 		return fmt.Errorf("send email: %w", err)
 	}
 	return nil
+}
+
+func (s *EmailSender) buildCodeMessage(ctx context.Context, target, code string) (*mail.Msg, error) {
+	fromName := sanitizeMailHeader(s.FromName)
+	if fromName == "" {
+		fromName = s.Username
+	}
+	msg := mail.NewMsg()
+	from := (&stdmail.Address{Name: fromName, Address: s.Username}).String()
+	if err := msg.From(from); err != nil {
+		return nil, fmt.Errorf("set email sender: %w", err)
+	}
+	if err := msg.To(sanitizeMailHeader(target)); err != nil {
+		return nil, fmt.Errorf("set email recipient: %w", err)
+	}
+
+	var profile *model.AlumniProfile
+	if s.findRecipient != nil {
+		lookupCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		if match, err := s.findRecipient(lookupCtx, msg.GetTo()[0].Address); err == nil {
+			profile = match
+		}
+	}
+	msg.Subject(emailPlatformName + "登录验证码")
+	msg.SetBodyString(mail.TypeTextPlain, buildEmailCodeBody(profile, code))
+	return msg, nil
 }
 
 func (s *EmailSender) validate() error {
@@ -217,15 +237,28 @@ func (s *EmailSender) validate() error {
 	}
 }
 
-func buildEmailCodeBody(target, code string) string {
-	return fmt.Sprintf(`亲爱的 %s 先生/女士，
+func buildEmailCodeBody(profile *model.AlumniProfile, code string) string {
+	name := "校友"
+	if profile != nil {
+		if foundName := sanitizeMailHeader(profile.Name); foundName != "" {
+			switch strings.TrimSpace(stringOrEmpty(profile.Gender)) {
+			case "男":
+				name = foundName + "先生"
+			case "女":
+				name = foundName + "女士"
+			default:
+				name = foundName + "先生/女士"
+			}
+		}
+	}
+	return fmt.Sprintf(`亲爱的%s，
 
-您好！感谢您登录山东大学政治学与公共管理学院校友平台。请查收您的邮箱验证码：%s。该验证码5分钟内有效。
+您好！感谢您登录%s。请查收您的邮箱验证码：%s。该验证码%d分钟内有效。
 
 祝好，
-山东大学政治学与公共管理学院
+%s
 
-注意：这是自动发送邮件，请勿直接回复。`, sanitizeMailHeader(target), code)
+注意：这是自动发送邮件，请勿直接回复。`, name, emailPlatformName, code, int(codeTTL/time.Minute), emailPlatformName)
 }
 
 func sanitizeMailHeader(value string) string {
@@ -284,7 +317,7 @@ func (s *routedCodeSender) hasSender(isPhone, isEmail bool) bool {
 }
 
 // resolveCodeSender returns the appropriate CodeSender based on config.
-func resolveCodeSender(cfg config.Config) CodeSender {
+func resolveCodeSender(cfg config.Config, alumni repository.AlumniStore) CodeSender {
 	var smsSender CodeSender
 	var emailSender CodeSender
 	fallback := &mockSender{}
@@ -293,6 +326,9 @@ func resolveCodeSender(cfg config.Config) CodeSender {
 		if err := sender.validate(); err != nil {
 			logger.Warn("Email sender disabled due to incomplete config", zap.Error(err))
 		} else {
+			if alumni != nil {
+				sender.findRecipient = alumni.FindUniqueByEmail
+			}
 			emailSender = sender
 		}
 	}
@@ -345,7 +381,7 @@ func NewAuthService(
 		alumni:        alumni,
 		loginAttempts: loginAttempts,
 		verifyCode:    verifyCode,
-		codeSender:    resolveCodeSender(cfg),
+		codeSender:    resolveCodeSender(cfg, alumni),
 		cfg:           cfg,
 		jwtSecret:     []byte(cfg.Auth.JWTSecret),
 		accessTTL:     cfg.Auth.AccessTokenTTL,

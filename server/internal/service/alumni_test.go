@@ -295,6 +295,10 @@ func (s *fakeAlumniStore) FindByEmail(_ context.Context, _ string) (*model.Alumn
 	return s.profile, s.findErr
 }
 
+func (s *fakeAlumniStore) FindUniqueByEmail(_ context.Context, _ string) (*model.AlumniProfile, error) {
+	return s.profile, s.findErr
+}
+
 func (s *fakeAlumniStore) UpdateMobile(_ context.Context, id uint64, mobile string) error {
 	s.updatedID = id
 	s.updatedMB = mobile
