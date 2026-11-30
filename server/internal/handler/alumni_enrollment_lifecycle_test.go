@@ -206,6 +206,9 @@ func (stubCreateStore) FindByMobile(context.Context, string) (*model.AlumniProfi
 func (stubCreateStore) FindByEmail(context.Context, string) (*model.AlumniProfile, error) {
 	return nil, common.ErrAlumniNotFound
 }
+func (stubCreateStore) FindUniqueByEmail(context.Context, string) (*model.AlumniProfile, error) {
+	return nil, common.ErrAlumniNotFound
+}
 func (stubCreateStore) UpdateMobile(context.Context, uint64, string) error { return nil }
 func (stubCreateStore) UpdateEmail(context.Context, uint64, string) error  { return nil }
 
