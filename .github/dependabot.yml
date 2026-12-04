@@ -36,23 +36,35 @@ updates:
       prefix: "ci(actions)"
     # 不屏蔽 major：action 的 major 多为运行时升级（如 Node.js 20 → 24 弃用），
     # 屏蔽后机器人不会提 PR，弃用告警只能靠人工发现（见 #194）。
+  # Docker 按镜像区分：浮动标签（如 alpine:3.24、node:26-alpine）唯一的升法就是 minor/major，
+  # 全部屏蔽等于永远不提 PR，镜像过时只能靠人工发现（见 #268）。
   - package-ecosystem: docker
     directory: /server
     schedule:
       interval: weekly
     commit-message:
       prefix: "build(docker)"
+    cooldown:
+      default-days: 14
+      exclude:
+        - "golang"
     ignore:
-      - dependency-name: "*"
-        update-types:
-          ["version-update:semver-major", "version-update:semver-minor"]
+      # Go 的 minor 就是大版本（1.26 → 1.27），结合 govulncheck 单独评估后人工升。
+      - dependency-name: "golang"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      # alpine 3.x 内部升级交给机器人，冷却 14 天避开刚发布的分支；4.0 仍人工。
+      - dependency-name: "alpine"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: docker
     directory: /web
     schedule:
       interval: weekly
     commit-message:
       prefix: "build(docker)"
+    cooldown:
+      default-days: 14
     ignore:
-      - dependency-name: "*"
-        update-types:
-          ["version-update:semver-major", "version-update:semver-minor"]
+      # nginx 按版本号挑最大会选中 mainline 而非 stable，人工选 stable 分支。
+      - dependency-name: "nginx"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      # node 不屏蔽：major 也放行，作为升级提醒；CI 的 node-version 与文档由人工在同一 PR 补齐。

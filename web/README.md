@@ -1,6 +1,6 @@
 # 前端开发
 
-前端采用 React、Vite、TypeScript、Ant Design 和 ECharts。使用 Node.js 22；完整环境见[部署说明](../docs/deployment.md)，质量检查和 PR 规则见[贡献指南](../CONTRIBUTING.md)。
+前端采用 React、Vite、TypeScript、Ant Design 和 ECharts。使用 Node.js 26；完整环境见[部署说明](../docs/deployment.md)，质量检查和 PR 规则见[贡献指南](../CONTRIBUTING.md)。
 
 ## 本地启动
 
