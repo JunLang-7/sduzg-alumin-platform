@@ -34,27 +34,17 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
+      - name: Test commit subject policy
+        run: bash .github/scripts/check-commit-messages.test.sh
       - name: Validate Conventional Commit subjects
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        # 合并提交由 GitHub 生成，不是作者撰写的标题；分支必须与 main 同步时，
+        # 校验它们会让 Update branch 后的 PR 永久失败（见 #276）。
         run: |
-          types='feat|fix|docs|style|refactor|perf|test|build|ci|chore'
-          pattern="^(${types})\([a-z0-9][a-z0-9._/-]*\)!?: .+$"
-          invalid=0
-          while IFS= read -r subject; do
-            if ! [[ "$subject" =~ $pattern ]]; then
-              echo "不符合提交规范：$subject" >&2
-              invalid=1
-            fi
-          done < <(git log --format=%s "$BASE_SHA..$HEAD_SHA")
-          if [ "$invalid" -ne 0 ]; then
-            echo '提交标题必须为 type(scope): 描述，例如 feat(alumni): 新增校友导出。' >&2
-            types_msg='允许的 type：feat、fix、docs、style、refactor、perf、'
-            types_msg="${types_msg}test、build、ci、chore；scope 使用小写模块名。"
-            echo "$types_msg" >&2
-            exit 1
-          fi
+          git log --no-merges --format=%s "$BASE_SHA..$HEAD_SHA" \
+            | bash .github/scripts/check-commit-messages.sh
 
   issue-link:
     name: Linked issue
