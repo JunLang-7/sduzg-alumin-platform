@@ -13,6 +13,17 @@ check() {
   fi
 }
 
+# 合并提交必须失败，并给出改用 rebase 的具体操作。
+check 1 "Merge branch 'main' into dependabot/github_actions/actions/setup-node-7.2.0"
+check 1 'Merge pull request #272 from JunLang-7/dependabot/github_actions/actions/setup-node-7.2.0'
+check 1 'feat(alumni): 新增校友导出' "Merge branch 'main' into feat/alumni-export"
+hint_actual=0
+hint_output="$(printf '%s\n' "Merge branch 'main' into feat/x" | bash "$validator" 2>&1)" || hint_actual=$?
+if [[ "$hint_actual" != '1' ]] || ! grep -qF -- 'gh pr update-branch <PR> --rebase' <<< "$hint_output"; then
+  echo 'Merge commit failure must point at gh pr update-branch --rebase' >&2
+  exit 1
+fi
+
 # 合法标题：各 type、scope 与中文描述。
 check 0 'feat(alumni): 新增校友导出'
 check 0 'fix(auth): 修复登录失败提示'
@@ -27,12 +38,6 @@ check 0 'chore(deps): bump the go-dependencies group in /server with 2 updates'
 check 0 'feat(alumni)!: 调整导出格式'
 check 0 'feat(web/components): 新增表格组件'
 
-# 合并提交不影响校验结果，也不影响同批次里的合法提交。
-# 注意：脚本按 "Merge " 前缀跳过合并提交。
-check 0 "Merge branch 'main' into dependabot/github_actions/actions/setup-node-7.2.0"
-check 0 'Merge pull request #272 from JunLang-7/dependabot/github_actions/actions/setup-node-7.2.0'
-check 0 'feat(alumni): 新增校友导出' "Merge branch 'main' into feat/alumni-export"
-
 # 空输入不算失败。
 check 0 ''
 
@@ -45,6 +50,5 @@ check 1 'feat(Alumni): scope 必须小写'
 check 1 'feat (alumni): type 与 scope 之间不能有空格'
 check 1 'update(alumni): 未收录的 type'
 check 1 'feat(alumni) 缺少冒号'
-check 1 'feat(alumni): 新增校友导出' '夹带的非法标题'
 
-echo 'All 23 commit subject regression cases passed.'
+echo 'All 22 commit subject regression cases passed.'

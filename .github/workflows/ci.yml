@@ -40,10 +40,10 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        # 合并提交由 GitHub 生成，不是作者撰写的标题；分支必须与 main 同步时，
-        # 校验它们会让 Update branch 后的 PR 永久失败（见 #276）。
+        # PR 分支必须保持线性：合并提交由 GitHub 把 base 分支合进 PR 分支时产生，
+        # 应改用 Update with rebase / gh pr update-branch --rebase 同步（见 #278）。
         run: |
-          git log --no-merges --format=%s "$BASE_SHA..$HEAD_SHA" \
+          git log --format=%s "$BASE_SHA..$HEAD_SHA" \
             | bash .github/scripts/check-commit-messages.sh
 
   issue-link:

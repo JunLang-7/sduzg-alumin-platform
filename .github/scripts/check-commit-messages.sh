@@ -3,16 +3,21 @@ set -euo pipefail
 
 # 逐行读取提交标题（git log --format=%s 的输出）并校验 Conventional Commit 格式。
 #
-# 合并提交不参与校验：它们的标题由 GitHub 生成（"Merge branch '...' into ..."、
-# "Merge pull request #1 from ..."），不是作者撰写的标题。若校验它们，在「分支必须与
-# main 同步」的分支保护下，任何 Update branch 都会让 PR 永久无法通过该检查（见 #276）。
+# 合并提交同样校验：PR 分支必须保持线性，落后时用 rebase 同步，不要把基分支合并进
+# 分支（见 #278）。GitHub 的 Update branch 按钮默认产生合并提交，需要选
+# 「Update with rebase」；命令行对应 gh pr update-branch --rebase。
 pattern='^(feat|fix|docs|style|refactor|perf|test|build|ci|chore)\([a-z0-9][a-z0-9._/-]*\)!?: .+$'
 invalid=0
 while IFS= read -r subject; do
   [[ -z "$subject" ]] && continue
-  case "$subject" in
-    "Merge "*) continue ;;
-  esac
+  if [[ "$subject" == Merge\ * ]]; then
+    echo "PR 分支包含合并提交：$subject" >&2
+    echo '分支落后时请用 rebase 同步，不要把 base 分支合并进 PR 分支：' >&2
+    echo '  GitHub PR 页面：Update branch 下拉 → Update with rebase → Rebase branch' >&2
+    echo '  命令行：gh pr update-branch <PR> --rebase' >&2
+    invalid=1
+    continue
+  fi
   if ! [[ "$subject" =~ $pattern ]]; then
     echo "不符合提交规范：$subject" >&2
     invalid=1
