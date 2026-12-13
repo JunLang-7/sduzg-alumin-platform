@@ -14,6 +14,7 @@ import (
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/dto"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/logger"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/model"
+	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/visibility"
 	"github.com/xuri/excelize/v2"
 	"go.uber.org/zap"
 )
@@ -169,7 +170,7 @@ func (s *AlumniService) buildAndAuditExport(ctx context.Context, operator common
 	if nonReimportableRows > 0 {
 		logger.Warn("export contains rows that cannot be re-imported", zap.Int("rows", nonReimportableRows))
 	}
-	result, err := s.buildExport(maskExportRows(rows, operator), format, domainCodes)
+	result, err := s.buildExport(visibility.NewRedactor(operator).MaskExport(rows), format, domainCodes)
 	if err != nil {
 		return nil, err
 	}
@@ -219,29 +220,6 @@ func (s *AlumniService) dataDomainCodeMap(ctx context.Context) (map[uint64]strin
 		}
 	}
 	return codes, nil
-}
-
-// maskExportRows 为无敏感字段权限的导出请求清空受保护字段，且不修改缓存或仓储返回对象。
-func maskExportRows(rows []do.AlumniExportRow, operator common.AccessContext) []do.AlumniExportRow {
-	if operator.HasPermission(common.PermissionAlumniSensitiveRead) {
-		return rows
-	}
-	masked := make([]do.AlumniExportRow, 0, len(rows))
-	for _, row := range rows {
-		if row.Profile == nil {
-			continue
-		}
-		copyProfile := *row.Profile
-		copyProfile.Mobile = nil
-		copyProfile.Email = nil
-		copyProfile.WorkUnit = nil
-		copyProfile.Position = nil
-		copyProfile.MailingAddress = nil
-		copied := row
-		copied.Profile = &copyProfile
-		masked = append(masked, copied)
-	}
-	return masked
 }
 
 // ExportTemplate 生成导入模板 Excel 文件，包含表头行和一条示例空行。

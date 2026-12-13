@@ -17,6 +17,7 @@ import (
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/dto"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/logger"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/model"
+	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/visibility"
 	"github.com/xuri/excelize/v2"
 	"go.uber.org/zap"
 )
@@ -53,27 +54,12 @@ func (s *AlumniService) Import(ctx context.Context, operator common.AccessContex
 		return nil, common.ErrPermissionDenied
 	}
 
-	targetProfile := do.AlumniEnrollmentInput{DataDomainID: 0}
-	autoTargetDomain := false
-	if dataDomainID != nil {
-		targetProfile.DataDomainID = *dataDomainID
+	scope := visibility.From(operator)
+	targetDomainID, autoTargetDomain, err := scope.Target(dataDomainID)
+	if err != nil {
+		return nil, err
 	}
-	if operator.Role == common.RoleAdmin {
-		if len(operator.DomainIDs) == 0 {
-			return nil, common.ErrPermissionDenied
-		}
-		if len(operator.DomainIDs) == 1 {
-			if targetProfile.DataDomainID != 0 && !operator.CanAccessDomain(targetProfile.DataDomainID) {
-				return nil, common.ErrPermissionDenied
-			}
-			if targetProfile.DataDomainID == 0 {
-				autoTargetDomain = true
-				targetProfile.DataDomainID = operator.DomainIDs[0]
-			}
-		} else if targetProfile.DataDomainID != 0 && !operator.CanAccessDomain(targetProfile.DataDomainID) {
-			return nil, common.ErrPermissionDenied
-		}
-	}
+	targetProfile := do.AlumniEnrollmentInput{DataDomainID: targetDomainID}
 
 	data, err := io.ReadAll(file)
 	if err != nil {
@@ -173,7 +159,7 @@ func (s *AlumniService) Import(ctx context.Context, operator common.AccessContex
 				rowErrors = append(rowErrors, dto.AlumniRowError{Row: rowNum, Name: parsed.personal.Name, Message: "所属领域已停用，不能导入"})
 				continue
 			}
-			if !operator.IsSuperAdmin() && !operator.CanAccessDomain(domain.ID) {
+			if !scope.Allows(domain.ID) {
 				rowErrors = append(rowErrors, dto.AlumniRowError{Row: rowNum, Name: parsed.personal.Name, Message: "无权导入该所属领域"})
 				continue
 			}

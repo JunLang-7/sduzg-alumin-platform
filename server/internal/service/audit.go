@@ -10,6 +10,7 @@ import (
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/do"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/dto"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/repository"
+	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/visibility"
 )
 
 // AuditService 提供操作历史查询，不提供历史记录修改、删除或恢复能力。
@@ -90,7 +91,7 @@ func (s *AuditService) Detail(ctx context.Context, access common.AccessContext, 
 }
 
 func applyAuditAccess(query do.AuditQuery, access common.AccessContext) do.AuditQuery {
-	if access.IsSuperAdmin() {
+	if visibility.From(access).IsAll() {
 		return query
 	}
 	query.RestrictToDataDomains = true

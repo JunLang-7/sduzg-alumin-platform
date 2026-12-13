@@ -107,13 +107,25 @@ func TestAlumniFileServiceGetAccessibleEnrollmentScopesDomain(t *testing.T) {
 	_, err = service.getAccessibleEnrollment(context.Background(), common.AccessContext{
 		Role: common.RoleAdmin, Permissions: map[string]bool{common.PermissionAlumniFilesManage: true},
 	}, 9, 11)
-	if err != common.ErrPermissionDenied {
-		t.Fatalf("expected empty data-domain scope to be rejected, got %v", err)
+	if err != common.ErrEnrollmentNotFound {
+		t.Fatalf("expected empty data-domain scope to be rejected as not found, got %v", err)
 	}
 
 	_, err = service.getAccessibleEnrollment(context.Background(), common.AccessContext{Role: common.RoleAlumni}, 9, 11)
 	if err != common.ErrPermissionDenied {
 		t.Fatalf("expected non-admin file access to be rejected, got %v", err)
+	}
+}
+
+func TestAlumniFileServiceEmptyDomainScopeIsNotFound(t *testing.T) {
+	service := &AlumniFileService{alumni: &fakeAlumniStore{}}
+	access := common.AccessContext{
+		Role:        common.RoleAdmin,
+		Permissions: map[string]bool{common.PermissionAlumniFilesManage: true},
+	}
+
+	if _, err := service.ListFiles(context.Background(), access, 9, false); !errors.Is(err, common.ErrAlumniNotFound) {
+		t.Fatalf("ListFiles() error = %v, want ErrAlumniNotFound", err)
 	}
 }
 
