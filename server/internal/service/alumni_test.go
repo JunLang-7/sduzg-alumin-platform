@@ -952,6 +952,13 @@ func TestAlumniServiceCreateEnforcesOperatorDomainAndSensitiveWritePermission(t 
 		}
 	})
 
+	t.Run("out-of-scope invalid id reports 403 before invalid 400", func(t *testing.T) {
+		_, err := create(t, common.AccessContext{UserID: 7, Role: common.RoleAdmin, DomainIDs: []uint64{allowedDomainID}}, 999)
+		if err != common.ErrPermissionDenied {
+			t.Fatalf("expected out-of-scope rejection before invalid-domain validation, got %v", err)
+		}
+	})
+
 	t.Run("multi domain requires explicit domain", func(t *testing.T) {
 		_, err := create(t, common.AccessContext{UserID: 8, Role: common.RoleAdmin, DomainIDs: []uint64{1, 2}}, 0)
 		if err != common.ErrInvalidDataDomain {
@@ -991,6 +998,53 @@ func TestAlumniServiceCreateEnforcesOperatorDomainAndSensitiveWritePermission(t 
 			t.Fatalf("expected sensitive write to be rejected, got %v", err)
 		}
 	})
+}
+
+type invalidDomainCreateStore struct {
+	fakeAlumniStore
+}
+
+func (s *invalidDomainCreateStore) Create(context.Context, do.AlumniCreateInput, uint64) (*do.AlumniRecord, error) {
+	return nil, common.ErrInvalidDataDomain
+}
+
+func TestAlumniServiceCreateSuperAdminInvalidDomainReturns400(t *testing.T) {
+	svc := NewAlumniService(&invalidDomainCreateStore{}, nil)
+	_, err := svc.Create(context.Background(), common.AccessContext{UserID: 9, Role: common.RoleSuperAdmin}, dto.AdminAlumniCreateRequest{
+		Name: "张三",
+		Enrollments: []dto.AlumniEnrollmentPayload{{
+			DataDomainID: 999, TrainingLevel: common.TrainingLevelMaster, Grade: "2020级",
+		}},
+	})
+	if err != common.ErrInvalidDataDomain {
+		t.Fatalf("expected invalid domain from repository, got %v", err)
+	}
+}
+
+func TestAlumniServiceUpdateKeepsExistingDomainWhenOmitted(t *testing.T) {
+	store := &fakeAlumniStore{
+		detail: &model.AlumniProfile{ID: 9, Name: "张三", Status: common.AlumniStatusActive, Version: 1},
+		detailEnrollments: []*model.AlumniEnrollment{{
+			ID: 11, AlumniID: 9, DataDomainID: 2, TrainingLevel: common.TrainingLevelMaster,
+			Grade: "2020级", Status: common.AlumniStatusActive, Version: 1,
+		}},
+	}
+	svc := NewAlumniService(store, nil)
+
+	if _, err := svc.Update(context.Background(), common.AccessContext{
+		UserID: 7, Role: common.RoleAdmin, DomainIDs: []uint64{2},
+	}, 9, dto.AdminAlumniUpdateRequest{
+		Version: 1, Name: "张三",
+		Enrollments: []dto.AlumniEnrollmentPayload{{
+			ID: new(uint64(11)), Version: new(uint32(1)), DataDomainID: 0,
+			TrainingLevel: common.TrainingLevelMaster, Grade: "2020级",
+		}},
+	}); err != nil {
+		t.Fatalf("expected update success, got %v", err)
+	}
+	if len(store.saveInput.Enrollments) != 1 || store.saveInput.Enrollments[0].DataDomainID != 2 {
+		t.Fatalf("omitted domain must keep existing domain, got %+v", store.saveInput.Enrollments)
+	}
 }
 
 func TestAlumniServiceUpdateRejectsSingleDomainCrossDomainCorrection(t *testing.T) {
