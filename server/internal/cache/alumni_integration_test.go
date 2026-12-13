@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/do"
+	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/visibility"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -33,11 +34,16 @@ func TestExportCacheIsolatesAuthorizationAndInvalidates(t *testing.T) {
 	})
 
 	cache := NewExportCache(client)
-	byDomain := do.AlumniListQuery{Keyword: "cache-integration-isolation", DataDomainIDs: []uint64{2, 1}}.Normalize()
-	equivalentDomainOrder := do.AlumniListQuery{Keyword: "cache-integration-isolation", DataDomainIDs: []uint64{1, 2}}.Normalize()
+	type scopedQuery struct {
+		Query do.AlumniListQuery
+		Scope string
+	}
+	query := do.AlumniListQuery{Keyword: "cache-integration-isolation"}.Normalize()
+	byDomain := scopedQuery{Query: query, Scope: visibility.Of([]uint64{2, 1}).Key()}
+	equivalentDomainOrder := scopedQuery{Query: query, Scope: visibility.Of([]uint64{1, 2}).Key()}
 	withSensitivePermission := byDomain
-	withSensitivePermission.CanReadSensitive = true
-	otherDomain := do.AlumniListQuery{Keyword: "cache-integration-isolation", DataDomainIDs: []uint64{3}}.Normalize()
+	withSensitivePermission.Query.CanReadSensitive = true
+	otherDomain := scopedQuery{Query: query, Scope: visibility.Of([]uint64{3}).Key()}
 
 	key, err := cache.buildKey(ctx, byDomain)
 	if err != nil {

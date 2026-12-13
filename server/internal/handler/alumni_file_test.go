@@ -13,6 +13,7 @@ import (
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/repository"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/response"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/service"
+	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/visibility"
 	"github.com/gin-gonic/gin"
 )
 
@@ -20,7 +21,7 @@ type downloadEnrollmentStore struct {
 	repository.AlumniStore
 }
 
-func (downloadEnrollmentStore) GetEnrollment(context.Context, uint64, uint64, []uint64) (*model.AlumniEnrollment, error) {
+func (downloadEnrollmentStore) GetEnrollment(context.Context, uint64, uint64, visibility.Scope) (*model.AlumniEnrollment, error) {
 	return nil, common.ErrEnrollmentNotFound
 }
 

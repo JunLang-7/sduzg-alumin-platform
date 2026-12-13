@@ -1,7 +1,6 @@
 package do
 
 import (
-	"sort"
 	"strconv"
 	"strings"
 
@@ -28,7 +27,6 @@ type AlumniListQuery struct {
 	Position         string
 	Mobile           string
 	DataDomainID     *uint64
-	DataDomainIDs    []uint64
 	CanReadSensitive bool
 }
 
@@ -233,7 +231,6 @@ func (q AlumniListQuery) Normalize() AlumniListQuery {
 	q.WorkUnit = strings.TrimSpace(q.WorkUnit)
 	q.Position = strings.TrimSpace(q.Position)
 	q.Mobile = strings.TrimSpace(q.Mobile)
-	q.DataDomainIDs = uniqueSortedUint64(q.DataDomainIDs)
 	return q
 }
 
@@ -297,11 +294,5 @@ func uniqueUint64(values []uint64) []uint64 {
 		seen[value] = struct{}{}
 		result = append(result, value)
 	}
-	return result
-}
-
-func uniqueSortedUint64(values []uint64) []uint64 {
-	result := uniqueUint64(values)
-	sort.Slice(result, func(i, j int) bool { return result[i] < result[j] })
 	return result
 }

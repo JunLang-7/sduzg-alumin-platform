@@ -4,7 +4,13 @@
 // 也不再各自判断“没有可见域”。
 package visibility
 
-import "github.com/JunLang-7/sduzg-alumin-platform/server/internal/common"
+import (
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/common"
+)
 
 type scopeKind uint8
 
@@ -101,6 +107,49 @@ func (s Scope) Narrow(requested *uint64) (Scope, error) {
 		return None(), common.ErrPermissionDenied
 	}
 	return Of([]uint64{*requested}), nil
+}
+
+// FilterKind 是 Scope 交给仓储构造查询时的三种形态。
+type FilterKind uint8
+
+const (
+	// FilterAll 不给查询加数据域条件。
+	FilterAll FilterKind = iota
+	// FilterNone 表示没有任何可见数据域，查询应当返回空结果。
+	FilterNone
+	// FilterSet 表示只允许 ids 中的数据域。
+	FilterSet
+)
+
+// Filter 返回仓储构造过滤条件所需的三态。
+// FilterSet 时 ids 非空；调用方必须先按 kind 分支，不能只判断 len(ids)。
+func (s Scope) Filter() (FilterKind, []uint64) {
+	switch s.kind {
+	case scopeAll:
+		return FilterAll, nil
+	case scopeDomains:
+		return FilterSet, slices.Clone(s.ids)
+	default:
+		return FilterNone, nil
+	}
+}
+
+// Key 返回稳定、可用于缓存键的表示；数据域顺序不影响结果。
+func (s Scope) Key() string {
+	switch s.kind {
+	case scopeAll:
+		return "all"
+	case scopeDomains:
+		ids := slices.Clone(s.ids)
+		slices.Sort(ids)
+		parts := make([]string, len(ids))
+		for i, id := range ids {
+			parts[i] = strconv.FormatUint(id, 10)
+		}
+		return "domains:" + strings.Join(parts, ",")
+	default:
+		return "none"
+	}
 }
 
 // Target 决定写入应落到哪个数据域。

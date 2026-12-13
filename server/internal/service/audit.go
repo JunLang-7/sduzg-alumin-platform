@@ -279,13 +279,10 @@ func (s *AuditService) populateBatchSensitiveValues(ctx context.Context, access 
 		return nil
 	}
 
-	dataDomainIDs := access.DomainIDs
-	if access.IsSuperAdmin() {
-		dataDomainIDs = nil
-	}
+	scope := visibility.From(access)
 	for i := range operation.BatchCreatedAlumni {
 		record := &operation.BatchCreatedAlumni[i]
-		detail, err := s.alumni.GetDetail(ctx, record.ID, dataDomainIDs)
+		detail, err := s.alumni.GetDetail(ctx, record.ID, scope)
 		if errors.Is(err, common.ErrAlumniNotFound) {
 			continue
 		}

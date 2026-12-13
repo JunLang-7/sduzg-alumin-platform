@@ -13,6 +13,7 @@ import (
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/common"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/do"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/model"
+	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/visibility"
 	mysqldriver "github.com/go-sql-driver/mysql"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
@@ -128,7 +129,7 @@ func TestAlumniRepositorySaveRetriesOnlyMySQLDeadlock(t *testing.T) {
 					{ID: kept.ID, Version: kept.Version, TrainingLevel: kept.TrainingLevel, Grade: kept.Grade, RemoveFileIDs: []uint64{files[0].ID}},
 					{ID: removed.ID, Version: removed.Version, Deleted: true},
 				},
-			}, operatorID, nil)
+			}, operatorID, visibility.All())
 			if attempts != tc.wantAttempts {
 				t.Errorf("draft lock attempts = %d, want %d (save error: %v)", attempts, tc.wantAttempts, err)
 			}
@@ -219,7 +220,7 @@ func TestAlumniRepositorySoftDeletesSingleEnrollmentAndKeepsFiles(t *testing.T) 
 				{ID: kept[0].ID, Version: kept[0].Version, DataDomainID: mpa.ID, TrainingLevel: common.TrainingLevelMaster, Grade: "2014级"},
 				{ID: kept[1].ID, Version: kept[1].Version, Deleted: true},
 			},
-		}, 7, nil)
+		}, 7, visibility.All())
 		if err != nil {
 			return err
 		}
@@ -269,13 +270,13 @@ func TestAlumniRepositorySoftDeletesSingleEnrollmentAndKeepsFiles(t *testing.T) 
 			t.Fatalf("profile must stay active: %+v", profileAfter)
 		}
 
-		if _, err := repo.GetDetail(ctx, profile.ID, nil); err != nil {
+		if _, err := repo.GetDetail(ctx, profile.ID, visibility.All()); err != nil {
 			return err
 		}
-		if _, err := repo.GetEnrollment(ctx, profile.ID, kept[1].ID, nil); !errors.Is(err, common.ErrEnrollmentNotFound) {
+		if _, err := repo.GetEnrollment(ctx, profile.ID, kept[1].ID, visibility.All()); !errors.Is(err, common.ErrEnrollmentNotFound) {
 			t.Errorf("deleted enrollment should be unreadable, got %v", err)
 		}
-		rows, err := repo.ListAll(ctx, do.AlumniListQuery{})
+		rows, err := repo.ListAll(ctx, do.AlumniListQuery{}, visibility.All())
 		if err != nil {
 			return err
 		}
@@ -312,7 +313,7 @@ func TestAlumniRepositoryRejectsDeletingLastActiveEnrollment(t *testing.T) {
 			Enrollments: []do.AlumniEnrollmentInput{
 				{ID: only.ID, Version: only.Version, Deleted: true},
 			},
-		}, 7, nil)
+		}, 7, visibility.All())
 		if !errors.Is(err, common.ErrLastEnrollment) {
 			t.Errorf("deleting the last active enrollment error = %v, want ErrLastEnrollment", err)
 		}
@@ -356,7 +357,7 @@ func TestAlumniRepositoryRejectsStaleEnrollmentVersionOnDelete(t *testing.T) {
 			Enrollments: []do.AlumniEnrollmentInput{
 				{ID: items[1].ID, Version: items[1].Version, Deleted: true},
 			},
-		}, 7, nil)
+		}, 7, visibility.All())
 		if !errors.Is(err, common.ErrVersionConflict) {
 			t.Errorf("stale delete error = %v, want ErrVersionConflict", err)
 		}
@@ -403,7 +404,7 @@ func TestAlumniRepositoryCorrectsCategoryKeepingEnrollmentAndFiles(t *testing.T)
 				ID: enrollment.ID, Version: enrollment.Version, DataDomainID: academic.ID,
 				TrainingLevel: common.TrainingLevelMaster, Grade: "2013级",
 			}},
-		}, 7, nil)
+		}, 7, visibility.All())
 		if err != nil {
 			return err
 		}
@@ -452,7 +453,7 @@ func TestAlumniRepositoryHidesAlumniWhenOperatorLosesLastEnrollment(t *testing.T
 			Enrollments: []do.AlumniEnrollmentInput{
 				{ID: items[0].ID, Version: items[0].Version, Deleted: true},
 			},
-		}, 7, []uint64{mpa.ID})
+		}, 7, visibility.Of([]uint64{mpa.ID}))
 		if err != nil {
 			return err
 		}
@@ -462,7 +463,7 @@ func TestAlumniRepositoryHidesAlumniWhenOperatorLosesLastEnrollment(t *testing.T
 		if result.Record.Profile == nil || result.Record.Profile.ID != profile.ID {
 			t.Fatalf("profile snapshot missing from hidden save result")
 		}
-		if _, err := repo.GetDetail(context.Background(), profile.ID, []uint64{mpa.ID}); !errors.Is(err, common.ErrAlumniNotFound) {
+		if _, err := repo.GetDetail(context.Background(), profile.ID, visibility.Of([]uint64{mpa.ID})); !errors.Is(err, common.ErrAlumniNotFound) {
 			t.Errorf("hidden alumni detail error = %v, want ErrAlumniNotFound", err)
 		}
 		// 隐藏学籍仍然存在，删除可见段不会触发“最后一段”限制。
@@ -498,7 +499,7 @@ func TestAlumniRepositoryOrdersEnrollmentsAcrossReadPaths(t *testing.T) {
 			&model.AlumniEnrollment{DataDomainID: academic.ID, TrainingLevel: common.TrainingLevelUnverified, Grade: "未知"},
 			&model.AlumniEnrollment{DataDomainID: mpa.ID, TrainingLevel: common.TrainingLevelMaster, Grade: ""},
 		)
-		record, err := repo.GetDetail(context.Background(), profile.ID, nil)
+		record, err := repo.GetDetail(context.Background(), profile.ID, visibility.All())
 		if err != nil {
 			return err
 		}
@@ -508,7 +509,7 @@ func TestAlumniRepositoryOrdersEnrollmentsAcrossReadPaths(t *testing.T) {
 				t.Fatalf("detail order = %v, want %v", gradesOf(record.Enrollments), wantGrades)
 			}
 		}
-		rows, err := repo.ListAll(context.Background(), do.AlumniListQuery{})
+		rows, err := repo.ListAll(context.Background(), do.AlumniListQuery{}, visibility.All())
 		if err != nil {
 			return err
 		}
@@ -566,16 +567,16 @@ func TestDeleteProfileCleansAttachmentsAndProtectsHiddenDomains(t *testing.T) {
 		}
 	}
 	// 完全不可见的多段档案与不存在的档案返回相同的业务错误。
-	if removed, err := repo.Delete(ctx, profile.ID, 1, []uint64{mpa.ID + academic.ID + 1}); !errors.Is(err, common.ErrAlumniNotFound) || len(removed) != 0 {
+	if removed, err := repo.Delete(ctx, profile.ID, 1, visibility.Of([]uint64{mpa.ID + academic.ID + 1})); !errors.Is(err, common.ErrAlumniNotFound) || len(removed) != 0 {
 		t.Fatalf("hidden delete = %v, %v", removed, err)
 	}
 	if err := tx.Delete(past).Error; err != nil {
 		t.Fatal(err)
 	}
-	if removed, err := repo.Delete(ctx, profile.ID, 1, []uint64{mpa.ID}); !errors.Is(err, common.ErrAlumniHiddenEnrollment) || len(removed) != 0 {
+	if removed, err := repo.Delete(ctx, profile.ID, 1, visibility.Of([]uint64{mpa.ID})); !errors.Is(err, common.ErrAlumniHiddenEnrollment) || len(removed) != 0 {
 		t.Fatalf("hidden archived attachments affected: %v, %v", removed, err)
 	}
-	removed, err := repo.Delete(ctx, profile.ID, 1, []uint64{mpa.ID, academic.ID})
+	removed, err := repo.Delete(ctx, profile.ID, 1, visibility.Of([]uint64{mpa.ID, academic.ID}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -612,7 +613,7 @@ func TestVerifiedContactChangesRejectStaleProfileSave(t *testing.T) {
 		if err := change(); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := repo.Save(ctx, profile.ID, do.AlumniSaveInput{Version: before.Version, Personal: do.AlumniPersonalInput{Name: "过期修改"}}, 1, nil); !errors.Is(err, common.ErrVersionConflict) {
+		if _, err := repo.Save(ctx, profile.ID, do.AlumniSaveInput{Version: before.Version, Personal: do.AlumniPersonalInput{Name: "过期修改"}}, 1, visibility.All()); !errors.Is(err, common.ErrVersionConflict) {
 			t.Fatalf("stale save = %v", err)
 		}
 	}

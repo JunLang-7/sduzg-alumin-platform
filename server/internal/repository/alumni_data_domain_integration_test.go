@@ -9,6 +9,7 @@ import (
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/common"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/do"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/model"
+	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/visibility"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 )
@@ -186,10 +187,7 @@ func TestAlumniRepositoryScopesReadAndWriteByEnrollmentDataDomain(t *testing.T) 
 
 		repo := NewAlumniRepository(tx)
 		ctx := context.Background()
-		items, total, err := repo.List(ctx, do.AlumniListQuery{
-			Grade:         grade,
-			DataDomainIDs: []uint64{mpa.ID},
-		})
+		items, total, err := repo.List(ctx, do.AlumniListQuery{Grade: grade}, visibility.Of([]uint64{mpa.ID}))
 		if err != nil {
 			return err
 		}
@@ -200,16 +198,16 @@ func TestAlumniRepositoryScopesReadAndWriteByEnrollmentDataDomain(t *testing.T) 
 			t.Errorf("scoped list leaked %d enrollments, want 1", len(items[0].Enrollments))
 		}
 
-		if _, err := repo.GetDetail(ctx, academicProfile.ID, []uint64{mpa.ID}); !errors.Is(err, common.ErrAlumniNotFound) {
+		if _, err := repo.GetDetail(ctx, academicProfile.ID, visibility.Of([]uint64{mpa.ID})); !errors.Is(err, common.ErrAlumniNotFound) {
 			t.Errorf("cross-domain GetDetail error = %v, want ErrAlumniNotFound", err)
 		}
 		if _, err := repo.Save(ctx, academicProfile.ID, do.AlumniSaveInput{
 			Version:  academicProfile.Version,
 			Personal: do.AlumniPersonalInput{Name: "不应更新"},
-		}, 1, []uint64{mpa.ID}); !errors.Is(err, common.ErrAlumniNotFound) {
+		}, 1, visibility.Of([]uint64{mpa.ID})); !errors.Is(err, common.ErrAlumniNotFound) {
 			t.Errorf("cross-domain Save error = %v, want ErrAlumniNotFound", err)
 		}
-		if _, err := repo.Delete(ctx, academicProfile.ID, 1, []uint64{mpa.ID}); !errors.Is(err, common.ErrAlumniNotFound) {
+		if _, err := repo.Delete(ctx, academicProfile.ID, 1, visibility.Of([]uint64{mpa.ID})); !errors.Is(err, common.ErrAlumniNotFound) {
 			t.Errorf("cross-domain Delete error = %v, want ErrAlumniNotFound", err)
 		}
 
@@ -275,7 +273,7 @@ func TestAlumniRepositoryHidesOtherEnrollmentsAndRefusesMultiDelete(t *testing.T
 
 		repo := NewAlumniRepository(tx)
 		ctx := context.Background()
-		detail, err := repo.GetDetail(ctx, profile.ID, []uint64{mpa.ID})
+		detail, err := repo.GetDetail(ctx, profile.ID, visibility.Of([]uint64{mpa.ID}))
 		if err != nil {
 			return err
 		}
@@ -283,7 +281,7 @@ func TestAlumniRepositoryHidesOtherEnrollmentsAndRefusesMultiDelete(t *testing.T
 			t.Errorf("detail leaked hidden enrollments: %+v", detail.Enrollments)
 		}
 
-		hiddenGradeItems, hiddenGradeTotal, err := repo.List(ctx, do.AlumniListQuery{Grade: "2015级", DataDomainIDs: []uint64{mpa.ID}})
+		hiddenGradeItems, hiddenGradeTotal, err := repo.List(ctx, do.AlumniListQuery{Grade: "2015级"}, visibility.Of([]uint64{mpa.ID}))
 		if err != nil {
 			return err
 		}
@@ -298,11 +296,11 @@ func TestAlumniRepositoryHidesOtherEnrollmentsAndRefusesMultiDelete(t *testing.T
 				ID: hidden.ID, Version: hidden.Version, DataDomainID: undergraduate.ID,
 				TrainingLevel: common.TrainingLevelUndergraduate, Grade: "2015级",
 			}},
-		}, 1, []uint64{mpa.ID}); !errors.Is(err, common.ErrEnrollmentNotFound) {
+		}, 1, visibility.Of([]uint64{mpa.ID})); !errors.Is(err, common.ErrEnrollmentNotFound) {
 			t.Errorf("hidden enrollment save error = %v, want ErrEnrollmentNotFound", err)
 		}
 
-		if _, err := repo.Delete(ctx, profile.ID, 1, []uint64{mpa.ID}); !errors.Is(err, common.ErrAlumniMultiEnrollment) {
+		if _, err := repo.Delete(ctx, profile.ID, 1, visibility.Of([]uint64{mpa.ID})); !errors.Is(err, common.ErrAlumniMultiEnrollment) {
 			t.Errorf("multi-enrollment delete error = %v, want ErrAlumniMultiEnrollment", err)
 		}
 

@@ -100,8 +100,8 @@ func TestAlumniFileServiceGetAccessibleEnrollmentScopesDomain(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected scoped enrollment lookup success, got %v", err)
 	}
-	if len(store.getDomainIDs) != 1 || store.getDomainIDs[0] != 2 {
-		t.Fatalf("expected file lookup to receive domain 2, got %v", store.getDomainIDs)
+	if !store.getScope.Allows(2) || store.getScope.Allows(3) || store.getScope.IsAll() {
+		t.Fatalf("expected file lookup to receive domain 2, got %+v", store.getScope)
 	}
 
 	_, err = service.getAccessibleEnrollment(context.Background(), common.AccessContext{

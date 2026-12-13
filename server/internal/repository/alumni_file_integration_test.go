@@ -9,6 +9,7 @@ import (
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/common"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/do"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/model"
+	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/visibility"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 )
@@ -65,7 +66,7 @@ func TestAlumniFileRepositoryDraftCleanupAndSaveOrdering(t *testing.T) {
 				input := do.AlumniSaveInput{Version: record.Profile.Version, Personal: do.AlumniPersonalInput{Name: record.Profile.Name}, Enrollments: []do.AlumniEnrollmentInput{{ID: enrollment.ID, Version: enrollment.Version, DataDomainID: domain.ID, TrainingLevel: enrollment.TrainingLevel, Grade: enrollment.Grade, ActivateFileIDs: []uint64{file.ID}}}}
 				switch scenario {
 				case "activation_first":
-					result, err := repo.Save(ctx, record.Profile.ID, input, 1, []uint64{domain.ID})
+					result, err := repo.Save(ctx, record.Profile.ID, input, 1, visibility.Of([]uint64{domain.ID}))
 					if err != nil {
 						return err
 					}
@@ -79,11 +80,11 @@ func TestAlumniFileRepositoryDraftCleanupAndSaveOrdering(t *testing.T) {
 					if err := files.DeleteDraft(ctx, file.ID, enrollment.ID, 1); err != nil {
 						return err
 					}
-					result, err := repo.Save(ctx, record.Profile.ID, input, 1, []uint64{domain.ID})
+					result, err := repo.Save(ctx, record.Profile.ID, input, 1, visibility.Of([]uint64{domain.ID}))
 					if !errors.Is(err, common.ErrFileNotFound) || result != nil {
 						t.Fatalf("save after cancel = %+v, %v", result, err)
 					}
-					after, err := repo.GetDetail(ctx, record.Profile.ID, nil)
+					after, err := repo.GetDetail(ctx, record.Profile.ID, visibility.All())
 					if err != nil {
 						return err
 					}
@@ -107,7 +108,7 @@ func TestAlumniFileRepositoryDraftCleanupAndSaveOrdering(t *testing.T) {
 				case "formal_remove":
 					input.Enrollments[0].ActivateFileIDs = nil
 					input.Enrollments[0].RemoveFileIDs = []uint64{file.ID}
-					result, err := repo.Save(ctx, record.Profile.ID, input, 1, nil)
+					result, err := repo.Save(ctx, record.Profile.ID, input, 1, visibility.All())
 					if err != nil {
 						return err
 					}
