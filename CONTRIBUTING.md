@@ -8,7 +8,7 @@
 
 1. 使用功能、缺陷或技术任务模板创建 Issue，写清背景、范围和可验证的验收条件。
 2. 验收条件清楚后，从最新的 `main` 创建短期分支：`feat/<issue号>-<简短描述>`、`fix/<issue号>-<简短描述>` 或 `chore/<issue号>-<简短描述>`。
-3. 每条提交使用 `type(scope): 描述` 格式，例如 `feat(alumni): 新增校友导出` 或 `ci(github): 增加提交消息校验`。`type` 只能是 `feat`、`fix`、`docs`、`style`、`refactor`、`perf`、`test`、`build`、`ci`、`chore`；`scope` 使用小写模块名，如 `auth`、`alumni`、`dashboard`、`web`、`server`、`db`、`github`。
+3. 每条提交使用 `type(scope): 描述` 格式，例如 `feat(alumni): 新增校友导出`。允许的 type、scope 与合并提交限制由 `Commit messages` 检查校验，失败信息会列出具体规则。
 4. 依照验收条件实现并补充测试。修复缺陷必须有能覆盖旧问题的回归测试；权限、个人信息和数据域改动必须覆盖未登录、越权或跨域访问等边界。
 5. 提交 PR 到 `main`，用 `Closes #编号` 关联 Issue，并逐项填写验收证据。
 6. CI 全部通过、至少一位评审者批准且讨论已解决后，使用 Squash merge 合并到 `main`，完成后删除短期分支。合并不等于发版；需要发布时，在 `main` 上的已验收提交打版本标签。
@@ -27,32 +27,25 @@
 
 ## 本地检查
 
-先在 `web/` 执行 `npm ci`，再在仓库根目录使用：
+先在 `web/` 执行 `npm ci`，再在仓库根目录运行 `make help` 查看全部目标。日常提交前至少运行：
 
-| 命令             | 用途                                   |
-| ---------------- | -------------------------------------- |
-| `make fmt`       | 格式化 Go 和前端文件（会修改工作区）   |
-| `make fmt-check` | 检查格式是否正确                       |
-| `make lint`      | 执行 Go vet 与前端 ESLint              |
-| `make test`      | 执行后端和前端测试                     |
-| `make build`     | 构建 API 和 Web                        |
-| `make check`     | 执行格式、静态检查、测试和构建         |
-| `make e2e`       | 启动隔离的完整环境并运行浏览器冒烟测试 |
+```bash
+make check
+```
+
+涉及浏览器流程时再运行 `make e2e`。
 
 涉及 MySQL、Redis 或 MinIO 的后端集成测试还需要启动隔离的测试服务，并设置相应的 `TEST_*` 环境变量；迁移当前固定初始化 `sdu_alumni_db`，测试 DSN 应指向该隔离数据库。CI 会自动提供这些服务并应用全部迁移。
 
-浏览器端到端测试使用 Playwright 与独立 Compose 项目。首次执行 `make e2e` 会安装 Chromium，启动 MySQL、Redis、MinIO、API 和 Web，等待 API 就绪与 Web 可访问后运行测试，并在结束时删除该项目的容器和卷。默认端口为 13307、16379、18080、18081、19000、19001；可用 `E2E_*_PORT` 环境变量覆盖。失败时可在 `web/test-results/` 查看截图、录像、trace 和 Compose 日志；不要提交这些产物。
+浏览器端到端测试使用 Playwright 与独立 Compose 项目。首次执行 `make e2e` 会安装 Chromium，启动 MySQL、Redis、Silo 对象存储、API 和 Web，等待 API 就绪与 Web 可访问后运行测试，并在结束时删除该项目的容器和卷。端口和 Compose 项目名可通过 `E2E_*` 环境变量覆盖。失败时可在 `web/test-results/` 查看截图、录像、trace 和 Compose 日志；不要提交这些产物。
 
 ## 合并规则
 
-- PR 必须关联一个 Issue；紧急修复可先建最简短 Issue，再补充信息。
+- `main` 是唯一长期分支，不要直接推送。PR 必须关联 Issue；关联方式、提交标题与线性历史由 CI 检查。
 - 禁止在 PR、Issue、日志和截图中提交真实个人信息、密码、Token 或生产配置。
 - 数据库变更必须新增有序迁移，并验证空库初始化和升级顺序；不得手改 GORM 生成文件。
-- CI 必须通过。合并前保持分支可安全 Squash；不要合并红色或被跳过的关键检查。
-- `main` 是唯一长期分支，接收功能、修复、文档和依赖升级 PR。不要直接推送到 `main`。
-- 指向 `main` 的所有 PR 都会校验提交标题并独立运行 `E2E` 浏览器冒烟检查；失败时下载 CI 的 `e2e-diagnostics-*` 产物排查。
+- 合并使用 Squash merge；生产环境使用指定版本标签对应的发布产物，不随 `main` 的每次合并自动升级。
 - Dependabot 版本升级 PR 同样提交到 `main`，沿用质量与评审门禁；机器人作者的关联 Issue 豁免见[依赖升级维护说明](docs/依赖升级维护说明.md)。
-- 生产环境使用指定版本标签对应的发布产物，不随 `main` 的每次合并自动升级。
 
 ## 构建产物与发布
 
