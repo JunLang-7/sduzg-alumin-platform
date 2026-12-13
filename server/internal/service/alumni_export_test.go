@@ -168,8 +168,8 @@ func TestExportScopesDomainAndMasksSensitiveFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected export success, got %v", err)
 	}
-	if len(store.query.DataDomainIDs) != 2 || store.query.DataDomainIDs[0] != 1 || store.query.DataDomainIDs[1] != 2 {
-		t.Fatalf("expected export to query normalized domains [1 2], got %v", store.query.DataDomainIDs)
+	if !store.queryScope.Allows(1) || !store.queryScope.Allows(2) || store.queryScope.IsAll() {
+		t.Fatalf("expected export scope to allow domains 1 and 2, got %+v", store.queryScope)
 	}
 	if store.query.CanReadSensitive {
 		t.Fatal("expected sensitive fields to remain unavailable")
@@ -287,6 +287,21 @@ func TestExportIncludesTrainingLevelAndDataDomainCode(t *testing.T) {
 	}
 }
 
+func TestExportSuperAdminExplicitZeroReturnsEmptyFile(t *testing.T) {
+	store := &fakeAlumniStore{}
+	svc := NewAlumniService(store, nil)
+	zero := uint64(0)
+
+	result, err := exportAsSuperAdmin(svc, dto.AlumniExportRequest{Format: "csv", DataDomainID: &zero})
+	if err != nil {
+		t.Fatalf("expected empty export success, got %v", err)
+	}
+	records := exportCSVRecords(t, result)
+	if len(records) != 1 {
+		t.Fatalf("expected header-only export, got %d rows", len(records))
+	}
+}
+
 func TestExportFiltersDataDomainAndExportsCode(t *testing.T) {
 	domainID := uint64(3)
 	profiles, enrollments := testExportRecord("张三", domainID, "2020级")
@@ -297,8 +312,8 @@ func TestExportFiltersDataDomainAndExportsCode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected export success, got %v", err)
 	}
-	if len(store.query.DataDomainIDs) != 1 || store.query.DataDomainIDs[0] != domainID {
-		t.Fatalf("unexpected domain filter: %+v", store.query.DataDomainIDs)
+	if !store.queryScope.Allows(domainID) || store.queryScope.Allows(domainID+1) || store.queryScope.IsAll() {
+		t.Fatalf("unexpected domain scope: %+v", store.queryScope)
 	}
 }
 

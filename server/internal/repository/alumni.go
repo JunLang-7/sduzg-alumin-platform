@@ -11,6 +11,7 @@ import (
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/do"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/model"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/query"
+	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/visibility"
 	"github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -21,18 +22,18 @@ const mysqlDeadlockCode = 1213
 // AlumniStore 校友个人主档案与学籍段的持久化接口。
 // 个人档案保存稳定的身份与账号绑定；学籍段保存培养信息、管理数据域与内部备注。
 type AlumniStore interface {
-	List(ctx context.Context, query do.AlumniListQuery) ([]do.AlumniRecord, int64, error)
-	FindOnly(ctx context.Context, query do.AlumniListQuery) ([]do.AlumniRecord, error)
-	ListAll(ctx context.Context, query do.AlumniListQuery) ([]do.AlumniExportRow, error)
+	List(ctx context.Context, query do.AlumniListQuery, scope visibility.Scope) ([]do.AlumniRecord, int64, error)
+	FindOnly(ctx context.Context, query do.AlumniListQuery, scope visibility.Scope) ([]do.AlumniRecord, error)
+	ListAll(ctx context.Context, query do.AlumniListQuery, scope visibility.Scope) ([]do.AlumniExportRow, error)
 	CountActive(ctx context.Context) (int64, error)
-	GetDetail(ctx context.Context, id uint64, dataDomainIDs []uint64) (*do.AlumniRecord, error)
+	GetDetail(ctx context.Context, id uint64, scope visibility.Scope) (*do.AlumniRecord, error)
 	GetPersonalProfile(ctx context.Context, id uint64) (*model.AlumniProfile, error)
-	GetEnrollment(ctx context.Context, alumniID uint64, enrollmentID uint64, dataDomainIDs []uint64) (*model.AlumniEnrollment, error)
+	GetEnrollment(ctx context.Context, alumniID uint64, enrollmentID uint64, scope visibility.Scope) (*model.AlumniEnrollment, error)
 	Create(ctx context.Context, input do.AlumniCreateInput, operatorID uint64) (*do.AlumniRecord, error)
 	// BatchCreate 在 buildAudit 非 nil 时将返回的审计记录与档案一并提交。
 	BatchCreate(ctx context.Context, inputs []do.AlumniCreateInput, operatorID uint64, buildAudit func([]uint64) (*model.OperationLog, error)) ([]uint64, error)
-	Save(ctx context.Context, id uint64, input do.AlumniSaveInput, operatorID uint64, dataDomainIDs []uint64) (*do.AlumniSaveResult, error)
-	Delete(ctx context.Context, id uint64, updaterID uint64, dataDomainIDs []uint64) ([]string, error)
+	Save(ctx context.Context, id uint64, input do.AlumniSaveInput, operatorID uint64, scope visibility.Scope) (*do.AlumniSaveResult, error)
+	Delete(ctx context.Context, id uint64, updaterID uint64, scope visibility.Scope) ([]string, error)
 	UpdateEditableFields(ctx context.Context, id uint64, updaterID uint64, profile do.AlumniEditableProfile) error
 	FindExistingByDedupKey(ctx context.Context, keys []do.AlumniDedupKey) (map[string]bool, error)
 	FindByMobile(ctx context.Context, mobile string) (*model.AlumniProfile, error)
@@ -59,18 +60,17 @@ func placeholders(count int) string {
 
 // enrollmentFilterSQL 构建单段学籍的过滤条件。
 // 所有学籍条件（含数据域范围）都必须命中同一条 alumni_enrollments 记录。
-func enrollmentFilterSQL(listQuery do.AlumniListQuery, alias string, includeKeyword bool) (string, []any) {
+// 调用方必须先处理 None；这里只区分 All 与 Set。
+func enrollmentFilterSQL(listQuery do.AlumniListQuery, alias string, includeKeyword bool, scope visibility.Scope) (string, []any) {
 	conditions := []string{
 		alias + ".alumni_id = alumni_profiles.id",
 		alias + ".status = ?",
 		alias + ".deleted_at IS NULL",
 	}
 	args := []any{common.AlumniStatusActive}
-	if len(listQuery.DataDomainIDs) > 0 {
-		conditions = append(conditions, alias+".data_domain_id IN ("+placeholders(len(listQuery.DataDomainIDs))+")")
-		for _, id := range listQuery.DataDomainIDs {
-			args = append(args, id)
-		}
+	if kind, ids := scope.Filter(); kind == visibility.FilterSet {
+		conditions = append(conditions, alias+".data_domain_id IN ("+placeholders(len(ids))+")")
+		args = append(args, uint64Args(ids)...)
 	}
 	exact := func(column, value string) {
 		if value == "" {
@@ -97,7 +97,10 @@ func enrollmentFilterSQL(listQuery do.AlumniListQuery, alias string, includeKeyw
 
 // applyFilters 构建带过滤条件的查询，供 List / ListAll / FindOnly 复用。
 // 个人信息条件作用在个人档案上；学籍条件通过 EXISTS 子查询要求同一段学籍满足。
-func applyFilters(db *gorm.DB, listQuery do.AlumniListQuery) *gorm.DB {
+func applyFilters(db *gorm.DB, listQuery do.AlumniListQuery, scope visibility.Scope) *gorm.DB {
+	if scope.IsNone() {
+		return db.Where("1 = 0")
+	}
 	if listQuery.Keyword != "" {
 		like := "%" + listQuery.Keyword + "%"
 		personConditions := []string{"alumni_profiles.name LIKE ?", "alumni_profiles.industry LIKE ?"}
@@ -110,7 +113,7 @@ func applyFilters(db *gorm.DB, listQuery do.AlumniListQuery) *gorm.DB {
 			)
 			args = append(args, like, like, like)
 		}
-		enrollmentCondition, enrollmentArgs := enrollmentFilterSQL(listQuery, "e", true)
+		enrollmentCondition, enrollmentArgs := enrollmentFilterSQL(listQuery, "e", true, scope)
 		sql := "(" + strings.Join(personConditions, " OR ") +
 			" OR EXISTS (SELECT 1 FROM alumni_enrollments AS e WHERE " + enrollmentCondition + "))"
 		db = db.Where(sql, append(args, enrollmentArgs...)...)
@@ -127,7 +130,7 @@ func applyFilters(db *gorm.DB, listQuery do.AlumniListQuery) *gorm.DB {
 	if listQuery.CanReadSensitive && listQuery.Mobile != "" {
 		db = db.Where("alumni_profiles.mobile = ?", listQuery.Mobile)
 	}
-	enrollmentCondition, enrollmentArgs := enrollmentFilterSQL(listQuery, "e", false)
+	enrollmentCondition, enrollmentArgs := enrollmentFilterSQL(listQuery, "e", false, scope)
 	db = db.Where("EXISTS (SELECT 1 FROM alumni_enrollments AS e WHERE "+enrollmentCondition+")", enrollmentArgs...)
 	return db
 }
@@ -159,14 +162,17 @@ func (r *AlumniRepository) CountActive(ctx context.Context) (int64, error) {
 }
 
 // FindOnly 仅查询数据行（不统计总数），用于已有缓存计数的场景。
-func (r *AlumniRepository) FindOnly(ctx context.Context, listQuery do.AlumniListQuery) ([]do.AlumniRecord, error) {
+func (r *AlumniRepository) FindOnly(ctx context.Context, listQuery do.AlumniListQuery, scope visibility.Scope) ([]do.AlumniRecord, error) {
 	if r.db == nil {
 		return nil, common.ErrDatabaseUnavailable
+	}
+	if scope.IsNone() {
+		return []do.AlumniRecord{}, nil
 	}
 
 	listQuery = listQuery.Normalize()
 	base := activeAlumniQuery(r.db.WithContext(ctx))
-	base = applyFilters(base, listQuery)
+	base = applyFilters(base, listQuery, scope)
 
 	var profiles []*model.AlumniProfile
 	if err := base.
@@ -177,18 +183,21 @@ func (r *AlumniRepository) FindOnly(ctx context.Context, listQuery do.AlumniList
 		Error; err != nil {
 		return nil, err
 	}
-	return r.attachEnrollments(ctx, profiles, listQuery.DataDomainIDs)
+	return r.attachEnrollments(ctx, profiles, scope)
 }
 
 // List 根据查询条件分页获取校友列表。
-func (r *AlumniRepository) List(ctx context.Context, listQuery do.AlumniListQuery) ([]do.AlumniRecord, int64, error) {
+func (r *AlumniRepository) List(ctx context.Context, listQuery do.AlumniListQuery, scope visibility.Scope) ([]do.AlumniRecord, int64, error) {
 	if r.db == nil {
 		return nil, 0, common.ErrDatabaseUnavailable
+	}
+	if scope.IsNone() {
+		return []do.AlumniRecord{}, 0, nil
 	}
 
 	listQuery = listQuery.Normalize()
 	base := activeAlumniQuery(r.db.WithContext(ctx))
-	base = applyFilters(base, listQuery)
+	base = applyFilters(base, listQuery, scope)
 
 	var total int64
 	if err := base.Count(&total).Error; err != nil {
@@ -204,7 +213,7 @@ func (r *AlumniRepository) List(ctx context.Context, listQuery do.AlumniListQuer
 		Error; err != nil {
 		return nil, 0, err
 	}
-	records, err := r.attachEnrollments(ctx, profiles, listQuery.DataDomainIDs)
+	records, err := r.attachEnrollments(ctx, profiles, scope)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -213,14 +222,17 @@ func (r *AlumniRepository) List(ctx context.Context, listQuery do.AlumniListQuer
 
 // ListAll 返回导出的平铺行：匹配到的每位校友的每一段可访问学籍各占一行。
 // 学籍筛选条件（不含关键字）用于裁剪导出行，关键字按个人匹配处理。
-func (r *AlumniRepository) ListAll(ctx context.Context, listQuery do.AlumniListQuery) ([]do.AlumniExportRow, error) {
+func (r *AlumniRepository) ListAll(ctx context.Context, listQuery do.AlumniListQuery, scope visibility.Scope) ([]do.AlumniExportRow, error) {
 	if r.db == nil {
 		return nil, common.ErrDatabaseUnavailable
+	}
+	if scope.IsNone() {
+		return nil, nil
 	}
 
 	listQuery = listQuery.Normalize()
 	base := activeAlumniQuery(r.db.WithContext(ctx))
-	base = applyFilters(base, listQuery)
+	base = applyFilters(base, listQuery, scope)
 
 	var profiles []*model.AlumniProfile
 	if err := base.Order(alumniListOrder).Find(&profiles).Error; err != nil {
@@ -238,7 +250,7 @@ func (r *AlumniRepository) ListAll(ctx context.Context, listQuery do.AlumniListQ
 	// 导出行仍要满足学籍筛选条件；关键字已在个人查询中处理，避免只导出“姓名命中”的空行。
 	exportFilter := listQuery
 	exportFilter.Keyword = ""
-	enrollments, err := r.enrollmentsFor(ctx, profileIDs, exportFilter)
+	enrollments, err := r.enrollmentsFor(ctx, profileIDs, exportFilter, scope)
 	if err != nil {
 		return nil, err
 	}
@@ -261,15 +273,18 @@ func (r *AlumniRepository) ListAll(ctx context.Context, listQuery do.AlumniListQ
 
 // GetDetail 根据 ID 和可访问数据域获取校友详情。
 // 普通管理员必须至少有一段可访问学籍，否则按不存在处理，避免泄露隐藏身份。
-func (r *AlumniRepository) GetDetail(ctx context.Context, id uint64, dataDomainIDs []uint64) (*do.AlumniRecord, error) {
+func (r *AlumniRepository) GetDetail(ctx context.Context, id uint64, scope visibility.Scope) (*do.AlumniRecord, error) {
 	if r.db == nil {
 		return nil, common.ErrDatabaseUnavailable
+	}
+	if scope.IsNone() {
+		return nil, common.ErrAlumniNotFound
 	}
 
 	db := activeAlumniQuery(r.db.WithContext(ctx)).
 		Where("alumni_profiles.id = ?", id)
-	if len(dataDomainIDs) > 0 {
-		db = db.Where("EXISTS (SELECT 1 FROM alumni_enrollments AS e WHERE e.alumni_id = alumni_profiles.id AND e.status = ? AND e.deleted_at IS NULL AND e.data_domain_id IN ("+placeholders(len(dataDomainIDs))+"))", append([]any{common.AlumniStatusActive}, uint64Args(dataDomainIDs)...)...)
+	if kind, ids := scope.Filter(); kind == visibility.FilterSet {
+		db = db.Where("EXISTS (SELECT 1 FROM alumni_enrollments AS e WHERE e.alumni_id = alumni_profiles.id AND e.status = ? AND e.deleted_at IS NULL AND e.data_domain_id IN ("+placeholders(len(ids))+"))", append([]any{common.AlumniStatusActive}, uint64Args(ids)...)...)
 	}
 
 	var profile model.AlumniProfile
@@ -281,7 +296,7 @@ func (r *AlumniRepository) GetDetail(ctx context.Context, id uint64, dataDomainI
 		return nil, err
 	}
 
-	records, err := r.attachEnrollments(ctx, []*model.AlumniProfile{&profile}, dataDomainIDs)
+	records, err := r.attachEnrollments(ctx, []*model.AlumniProfile{&profile}, scope)
 	if err != nil {
 		return nil, err
 	}
@@ -311,9 +326,12 @@ func (r *AlumniRepository) GetPersonalProfile(ctx context.Context, id uint64) (*
 }
 
 // GetEnrollment 读取单段学籍，并校验所属校友可用、学籍在可访问数据域内。
-func (r *AlumniRepository) GetEnrollment(ctx context.Context, alumniID uint64, enrollmentID uint64, dataDomainIDs []uint64) (*model.AlumniEnrollment, error) {
+func (r *AlumniRepository) GetEnrollment(ctx context.Context, alumniID uint64, enrollmentID uint64, scope visibility.Scope) (*model.AlumniEnrollment, error) {
 	if r.db == nil {
 		return nil, common.ErrDatabaseUnavailable
+	}
+	if scope.IsNone() {
+		return nil, common.ErrEnrollmentNotFound
 	}
 
 	db := r.db.WithContext(ctx).
@@ -321,8 +339,8 @@ func (r *AlumniRepository) GetEnrollment(ctx context.Context, alumniID uint64, e
 		Select("e.*").
 		Joins("JOIN alumni_profiles AS p ON p.id = e.alumni_id AND p.status = ? AND p.deleted_at IS NULL", common.AlumniStatusActive).
 		Where("e.id = ? AND e.alumni_id = ? AND e.status = ? AND e.deleted_at IS NULL", enrollmentID, alumniID, common.AlumniStatusActive)
-	if len(dataDomainIDs) > 0 {
-		db = db.Where("e.data_domain_id IN ("+placeholders(len(dataDomainIDs))+")", uint64Args(dataDomainIDs)...)
+	if kind, ids := scope.Filter(); kind == visibility.FilterSet {
+		db = db.Where("e.data_domain_id IN ("+placeholders(len(ids))+")", uint64Args(ids)...)
 	}
 
 	var enrollment model.AlumniEnrollment
@@ -336,7 +354,7 @@ func (r *AlumniRepository) GetEnrollment(ctx context.Context, alumniID uint64, e
 }
 
 // attachEnrollments 为已查询的个人档案补充可访问学籍段。
-func (r *AlumniRepository) attachEnrollments(ctx context.Context, profiles []*model.AlumniProfile, dataDomainIDs []uint64) ([]do.AlumniRecord, error) {
+func (r *AlumniRepository) attachEnrollments(ctx context.Context, profiles []*model.AlumniProfile, scope visibility.Scope) ([]do.AlumniRecord, error) {
 	records := make([]do.AlumniRecord, 0, len(profiles))
 	if len(profiles) == 0 {
 		return records, nil
@@ -347,8 +365,7 @@ func (r *AlumniRepository) attachEnrollments(ctx context.Context, profiles []*mo
 			ids = append(ids, profile.ID)
 		}
 	}
-	filter := do.AlumniListQuery{DataDomainIDs: dataDomainIDs}
-	enrollments, err := r.enrollmentsFor(ctx, ids, filter)
+	enrollments, err := r.enrollmentsFor(ctx, ids, do.AlumniListQuery{}, scope)
 	if err != nil {
 		return nil, err
 	}
@@ -373,8 +390,8 @@ func (r *AlumniRepository) attachEnrollments(ctx context.Context, profiles []*mo
 }
 
 // enrollmentsFor 查询指定校友的可访问学籍段，并按查询条件裁剪。
-func (r *AlumniRepository) enrollmentsFor(ctx context.Context, alumniIDs []uint64, listQuery do.AlumniListQuery) ([]*model.AlumniEnrollment, error) {
-	if len(alumniIDs) == 0 {
+func (r *AlumniRepository) enrollmentsFor(ctx context.Context, alumniIDs []uint64, listQuery do.AlumniListQuery, scope visibility.Scope) ([]*model.AlumniEnrollment, error) {
+	if len(alumniIDs) == 0 || scope.IsNone() {
 		return nil, nil
 	}
 
@@ -388,9 +405,9 @@ func (r *AlumniRepository) enrollmentsFor(ctx context.Context, alumniIDs []uint6
 		args = append(args, id)
 	}
 	args = append(args, common.AlumniStatusActive)
-	if len(listQuery.DataDomainIDs) > 0 {
-		conditions = append(conditions, "e.data_domain_id IN ("+placeholders(len(listQuery.DataDomainIDs))+")")
-		args = append(args, uint64Args(listQuery.DataDomainIDs)...)
+	if kind, ids := scope.Filter(); kind == visibility.FilterSet {
+		conditions = append(conditions, "e.data_domain_id IN ("+placeholders(len(ids))+")")
+		args = append(args, uint64Args(ids)...)
 	}
 	exact := func(column, value string) {
 		if value == "" {
@@ -495,7 +512,7 @@ func (r *AlumniRepository) Create(ctx context.Context, input do.AlumniCreateInpu
 		return nil, err
 	}
 
-	return r.GetDetail(ctx, profileID, nil)
+	return r.GetDetail(ctx, profileID, visibility.All())
 }
 
 // BatchCreate 批量新增校友（每份输入生成一份个人档案与至少一段学籍）。
@@ -583,9 +600,12 @@ func (r *AlumniRepository) BatchCreate(ctx context.Context, inputs []do.AlumniCr
 
 // Save 在一个事务内保存个人共享字段、提交的已有学籍、本次新增学籍及文件变更。
 // 任一校验或写入失败都会整体回滚，不会产生部分更新。
-func (r *AlumniRepository) Save(ctx context.Context, id uint64, input do.AlumniSaveInput, operatorID uint64, dataDomainIDs []uint64) (*do.AlumniSaveResult, error) {
+func (r *AlumniRepository) Save(ctx context.Context, id uint64, input do.AlumniSaveInput, operatorID uint64, scope visibility.Scope) (*do.AlumniSaveResult, error) {
 	if r.db == nil {
 		return nil, common.ErrDatabaseUnavailable
+	}
+	if scope.IsNone() {
+		return nil, common.ErrAlumniNotFound
 	}
 	input = input.Normalize()
 	if input.Personal.Name == "" {
@@ -607,10 +627,10 @@ func (r *AlumniRepository) Save(ctx context.Context, id uint64, input do.AlumniS
 		if err != nil {
 			return err
 		}
-		if len(dataDomainIDs) > 0 {
+		if kind, ids := scope.Filter(); kind == visibility.FilterSet {
 			var accessible int64
 			if err := tx.Model(&model.AlumniEnrollment{}).
-				Where("alumni_id = ? AND status = ? AND deleted_at IS NULL AND data_domain_id IN ("+placeholders(len(dataDomainIDs))+")", append([]any{id, common.AlumniStatusActive}, uint64Args(dataDomainIDs)...)...).
+				Where("alumni_id = ? AND status = ? AND deleted_at IS NULL AND data_domain_id IN ("+placeholders(len(ids))+")", append([]any{id, common.AlumniStatusActive}, uint64Args(ids)...)...).
 				Count(&accessible).Error; err != nil {
 				return err
 			}
@@ -667,14 +687,14 @@ func (r *AlumniRepository) Save(ctx context.Context, id uint64, input do.AlumniS
 				continue
 			}
 			if enrollmentInput.Deleted {
-				keys, err := r.softDeleteEnrollment(tx, id, enrollmentInput, operatorID, dataDomainIDs)
+				keys, err := r.softDeleteEnrollment(tx, id, enrollmentInput, operatorID, scope)
 				if err != nil {
 					return err
 				}
 				removedObjectKeys = append(removedObjectKeys, keys...)
 				continue
 			}
-			changes, err := r.updateEnrollment(tx, id, enrollmentInput, operatorID, dataDomainIDs)
+			changes, err := r.updateEnrollment(tx, id, enrollmentInput, operatorID, scope)
 			if err != nil {
 				return err
 			}
@@ -707,7 +727,7 @@ func (r *AlumniRepository) Save(ctx context.Context, id uint64, input do.AlumniS
 		}
 	}
 
-	record, err := r.GetDetail(ctx, id, dataDomainIDs)
+	record, err := r.GetDetail(ctx, id, scope)
 	if errors.Is(err, common.ErrAlumniNotFound) {
 		// 保存成功但操作者已无可见学籍：详情不可读是预期结果，不是失败。
 		profile, profileErr := r.GetPersonalProfile(ctx, id)
@@ -730,7 +750,7 @@ func (r *AlumniRepository) Save(ctx context.Context, id uint64, input do.AlumniS
 // softDeleteEnrollment 只软删除明确标记的这一段学籍。
 // 正式附件保留与原学籍的关联和存储对象；仅清理本次编辑中由操作者自己上传、
 // 尚未激活的草稿，避免取消编辑后残留无主对象。
-func (r *AlumniRepository) softDeleteEnrollment(tx *gorm.DB, alumniID uint64, input do.AlumniEnrollmentInput, operatorID uint64, dataDomainIDs []uint64) ([]string, error) {
+func (r *AlumniRepository) softDeleteEnrollment(tx *gorm.DB, alumniID uint64, input do.AlumniEnrollmentInput, operatorID uint64, scope visibility.Scope) ([]string, error) {
 	var enrollment model.AlumniEnrollment
 	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 		Where("id = ? AND alumni_id = ? AND status = ? AND deleted_at IS NULL", input.ID, alumniID, common.AlumniStatusActive).
@@ -741,7 +761,7 @@ func (r *AlumniRepository) softDeleteEnrollment(tx *gorm.DB, alumniID uint64, in
 	if err != nil {
 		return nil, err
 	}
-	if len(dataDomainIDs) > 0 && !containsUint64(dataDomainIDs, enrollment.DataDomainID) {
+	if !scope.Allows(enrollment.DataDomainID) {
 		// 与编辑一致：不区分“无权”和“不存在”，避免借删除探测隐藏学籍。
 		return nil, common.ErrEnrollmentNotFound
 	}
@@ -820,7 +840,7 @@ func (r *AlumniRepository) createEnrollment(tx *gorm.DB, alumniID uint64, input 
 	return err
 }
 
-func (r *AlumniRepository) updateEnrollment(tx *gorm.DB, alumniID uint64, input do.AlumniEnrollmentInput, operatorID uint64, dataDomainIDs []uint64) (*do.AlumniFileChanges, error) {
+func (r *AlumniRepository) updateEnrollment(tx *gorm.DB, alumniID uint64, input do.AlumniEnrollmentInput, operatorID uint64, scope visibility.Scope) (*do.AlumniFileChanges, error) {
 	var enrollment model.AlumniEnrollment
 	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 		Where("id = ? AND alumni_id = ? AND status = ? AND deleted_at IS NULL", input.ID, alumniID, common.AlumniStatusActive).
@@ -831,7 +851,7 @@ func (r *AlumniRepository) updateEnrollment(tx *gorm.DB, alumniID uint64, input 
 	if err != nil {
 		return nil, err
 	}
-	if len(dataDomainIDs) > 0 && !containsUint64(dataDomainIDs, enrollment.DataDomainID) {
+	if !scope.Allows(enrollment.DataDomainID) {
 		// 不区分“无权”和“不存在”，避免通过学籍 ID 探测隐藏身份。
 		return nil, common.ErrEnrollmentNotFound
 	}
@@ -948,18 +968,9 @@ func (r *AlumniRepository) applyFileChanges(tx *gorm.DB, enrollmentID uint64, in
 	return result, nil
 }
 
-func containsUint64(values []uint64, target uint64) bool {
-	for _, value := range values {
-		if value == target {
-			return true
-		}
-	}
-	return false
-}
-
 // Delete 软删除只有一段学籍的校友；多段校友的整人删除语义尚未定义，直接拒绝。
 // 存在操作者无权维护的学籍（含已删历史段）时同样拒绝，避免误删跨域共享身份。
-func (r *AlumniRepository) Delete(ctx context.Context, id uint64, updaterID uint64, dataDomainIDs []uint64) ([]string, error) {
+func (r *AlumniRepository) Delete(ctx context.Context, id uint64, updaterID uint64, scope visibility.Scope) ([]string, error) {
 	if r.db == nil {
 		return nil, common.ErrDatabaseUnavailable
 	}
@@ -985,7 +996,7 @@ func (r *AlumniRepository) Delete(ctx context.Context, id uint64, updaterID uint
 		var enrollmentIDs []uint64
 		hasHidden := false
 		for _, e := range enrollments {
-			allowed := len(dataDomainIDs) == 0 || slices.Contains(dataDomainIDs, e.DataDomainID)
+			allowed := scope.Allows(e.DataDomainID)
 			hasHidden = hasHidden || !allowed
 			enrollmentIDs = append(enrollmentIDs, e.ID)
 			if e.Status == common.AlumniStatusActive && !e.DeletedAt.Valid {

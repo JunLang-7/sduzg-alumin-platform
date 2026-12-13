@@ -11,6 +11,7 @@ import (
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/middleware"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/model"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/service"
+	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/visibility"
 	"github.com/gin-gonic/gin"
 )
 
@@ -20,7 +21,7 @@ type fakeExportStore struct {
 	err  error
 }
 
-func (s *fakeExportStore) ListAll(context.Context, do.AlumniListQuery) ([]do.AlumniExportRow, error) {
+func (s *fakeExportStore) ListAll(context.Context, do.AlumniListQuery, visibility.Scope) ([]do.AlumniExportRow, error) {
 	return s.rows, s.err
 }
 

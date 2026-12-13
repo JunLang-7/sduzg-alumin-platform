@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/common"
@@ -102,24 +103,28 @@ func (s *AlumniService) Export(ctx context.Context, req dto.AlumniExportRequest,
 		(query.WorkUnit != "" || query.Position != "" || query.Mobile != "") {
 		return nil, common.ErrPermissionDenied
 	}
-	query, err := s.scopeListQuery(query, operator)
+	query, scope, err := s.scopeListQuery(query, operator)
 	if err != nil {
 		return nil, err
 	}
+	if scope.IsNone() && !explicitEmptyDomainFilter(query, operator) {
+		return nil, common.ErrPermissionDenied
+	}
 	query.CanReadSensitive = operator.HasPermission(common.PermissionAlumniSensitiveRead)
 	format := req.FormatOrDefault()
+	cacheKey := exportCacheKey{Query: query, Scope: scope.Key()}
 
 	// 优先读缓存，避免全表扫描
 	if s.exportCache != nil {
-		if cached, err := s.exportCache.Get(ctx, query); err == nil {
+		if cached, err := s.exportCache.Get(ctx, cacheKey); err == nil {
 			var rows []do.AlumniExportRow
 			if json.Unmarshal(cached, &rows) == nil {
-				return s.buildAndAuditExport(ctx, operator, query, rows, format)
+				return s.buildAndAuditExport(ctx, operator, query, scope, rows, format)
 			}
 		}
 	}
 
-	rows, err := s.alumni.ListAll(ctx, query)
+	rows, err := s.alumni.ListAll(ctx, query, scope)
 	if err != nil {
 		if errors.Is(err, common.ErrDatabaseUnavailable) {
 			logger.Error("database is unavailable", zap.Error(err))
@@ -131,11 +136,29 @@ func (s *AlumniService) Export(ctx context.Context, req dto.AlumniExportRequest,
 
 	if s.exportCache != nil {
 		if data, err := json.Marshal(rows); err == nil {
-			_ = s.exportCache.Set(ctx, query, data)
+			_ = s.exportCache.Set(ctx, cacheKey, data)
 		}
 	}
 
-	return s.buildAndAuditExport(ctx, operator, query, rows, format)
+	return s.buildAndAuditExport(ctx, operator, query, scope, rows, format)
+}
+
+// exportCacheKey 把筛选条件与有效可见范围一起纳入缓存键。
+type exportCacheKey struct {
+	Query do.AlumniListQuery
+	Scope string
+}
+
+// exportDomainIDs 返回导出审计记录中的有效数据域。
+func exportDomainIDs(query do.AlumniListQuery, scope visibility.Scope) []uint64 {
+	if query.DataDomainID != nil {
+		return []uint64{*query.DataDomainID}
+	}
+	if kind, ids := scope.Filter(); kind == visibility.FilterSet {
+		slices.Sort(ids)
+		return ids
+	}
+	return nil
 }
 
 type exportAuditDetail struct {
@@ -145,7 +168,7 @@ type exportAuditDetail struct {
 	SensitiveFieldsIncluded bool     `json:"sensitive_fields_included"`
 }
 
-func (s *AlumniService) buildAndAuditExport(ctx context.Context, operator common.AccessContext, query do.AlumniListQuery, rows []do.AlumniExportRow, format string) (*ExportResult, error) {
+func (s *AlumniService) buildAndAuditExport(ctx context.Context, operator common.AccessContext, query do.AlumniListQuery, scope visibility.Scope, rows []do.AlumniExportRow, format string) (*ExportResult, error) {
 	domainCodes, err := s.dataDomainCodeMap(ctx)
 	if err != nil {
 		logger.Error("failed to load data domains for export", zap.Error(err))
@@ -177,7 +200,7 @@ func (s *AlumniService) buildAndAuditExport(ctx context.Context, operator common
 	if s.opLogger != nil {
 		detail, err := json.Marshal(exportAuditDetail{
 			Format:                  format,
-			DataDomainIDs:           query.DataDomainIDs,
+			DataDomainIDs:           exportDomainIDs(query, scope),
 			RecordCount:             len(rows),
 			SensitiveFieldsIncluded: operator.HasPermission(common.PermissionAlumniSensitiveRead),
 		})

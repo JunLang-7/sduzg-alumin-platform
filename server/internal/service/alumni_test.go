@@ -13,6 +13,7 @@ import (
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/do"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/dto"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/model"
+	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/visibility"
 	"github.com/xuri/excelize/v2"
 )
 
@@ -25,13 +26,14 @@ type fakeAlumniStore struct {
 	updateErr error
 
 	query           do.AlumniListQuery
+	queryScope      visibility.Scope
 	items           []*model.AlumniProfile
 	itemEnrollments map[uint64][]*model.AlumniEnrollment
 	total           int64
 	err             error
 
 	detailID          uint64
-	getDomainIDs      []uint64
+	getScope          visibility.Scope
 	detail            *model.AlumniProfile
 	detailEnrollments []*model.AlumniEnrollment
 	detailErr         error
@@ -41,12 +43,12 @@ type fakeAlumniStore struct {
 	createEnrollments []*model.AlumniEnrollment
 	createErr         error
 
-	saveID        uint64
-	saveUserID    uint64
-	saveInput     do.AlumniSaveInput
-	saveDomainIDs []uint64
-	saveResult    *do.AlumniSaveResult
-	saveErr       error
+	saveID     uint64
+	saveUserID uint64
+	saveInput  do.AlumniSaveInput
+	saveScope  visibility.Scope
+	saveResult *do.AlumniSaveResult
+	saveErr    error
 
 	updateResult    *model.AlumniProfile
 	updateID        uint64
@@ -54,11 +56,11 @@ type fakeAlumniStore struct {
 	updateProfile   do.AlumniEditableProfile
 	updateDomainIDs []uint64
 
-	deleteID        uint64
-	deleteUserID    uint64
-	deleteDomainIDs []uint64
-	deleteErr       error
-	deleteKeys      []string
+	deleteID     uint64
+	deleteUserID uint64
+	deleteScope  visibility.Scope
+	deleteErr    error
+	deleteKeys   []string
 
 	batchInputs     []do.AlumniCreateInput
 	batchOperatorID uint64
@@ -88,13 +90,15 @@ func (s *fakeAlumniStore) recordsFor(profiles []*model.AlumniProfile) []do.Alumn
 	return records
 }
 
-func (s *fakeAlumniStore) List(_ context.Context, query do.AlumniListQuery) ([]do.AlumniRecord, int64, error) {
+func (s *fakeAlumniStore) List(_ context.Context, query do.AlumniListQuery, scope visibility.Scope) ([]do.AlumniRecord, int64, error) {
 	s.query = query
+	s.queryScope = scope
 	return s.recordsFor(s.items), s.total, s.err
 }
 
-func (s *fakeAlumniStore) ListAll(_ context.Context, query do.AlumniListQuery) ([]do.AlumniExportRow, error) {
+func (s *fakeAlumniStore) ListAll(_ context.Context, query do.AlumniListQuery, scope visibility.Scope) ([]do.AlumniExportRow, error) {
 	s.query = query
+	s.queryScope = scope
 	rows := make([]do.AlumniExportRow, 0, len(s.items))
 	for _, profile := range s.items {
 		if profile == nil {
@@ -108,8 +112,9 @@ func (s *fakeAlumniStore) ListAll(_ context.Context, query do.AlumniListQuery) (
 	return rows, s.err
 }
 
-func (s *fakeAlumniStore) FindOnly(_ context.Context, query do.AlumniListQuery) ([]do.AlumniRecord, error) {
+func (s *fakeAlumniStore) FindOnly(_ context.Context, query do.AlumniListQuery, scope visibility.Scope) ([]do.AlumniRecord, error) {
 	s.query = query
+	s.queryScope = scope
 	return s.recordsFor(s.items), s.err
 }
 
@@ -117,9 +122,12 @@ func (s *fakeAlumniStore) CountActive(_ context.Context) (int64, error) {
 	return int64(len(s.items)), s.err
 }
 
-func (s *fakeAlumniStore) GetDetail(_ context.Context, id uint64, dataDomainIDs []uint64) (*do.AlumniRecord, error) {
+func (s *fakeAlumniStore) GetDetail(_ context.Context, id uint64, scope visibility.Scope) (*do.AlumniRecord, error) {
 	s.detailID = id
-	s.getDomainIDs = slices.Clone(dataDomainIDs)
+	s.getScope = scope
+	if scope.IsNone() {
+		return nil, common.ErrAlumniNotFound
+	}
 	if s.detailErr != nil {
 		return nil, s.detailErr
 	}
@@ -153,11 +161,14 @@ func (s *fakeAlumniStore) GetPersonalProfile(_ context.Context, id uint64) (*mod
 	return nil, common.ErrAlumniNotFound
 }
 
-func (s *fakeAlumniStore) GetEnrollment(_ context.Context, alumniID uint64, enrollmentID uint64, dataDomainIDs []uint64) (*model.AlumniEnrollment, error) {
+func (s *fakeAlumniStore) GetEnrollment(_ context.Context, alumniID uint64, enrollmentID uint64, scope visibility.Scope) (*model.AlumniEnrollment, error) {
 	s.detailID = alumniID
-	s.getDomainIDs = slices.Clone(dataDomainIDs)
+	s.getScope = scope
+	if scope.IsNone() {
+		return nil, common.ErrEnrollmentNotFound
+	}
 	for _, enrollment := range s.detailEnrollments {
-		if enrollment.ID == enrollmentID && enrollment.AlumniID == alumniID {
+		if enrollment.ID == enrollmentID && enrollment.AlumniID == alumniID && scope.Allows(enrollment.DataDomainID) {
 			return enrollment, nil
 		}
 	}
@@ -214,11 +225,11 @@ func (s *fakeAlumniStore) BatchCreate(_ context.Context, inputs []do.AlumniCreat
 	return ids, nil
 }
 
-func (s *fakeAlumniStore) Save(_ context.Context, id uint64, input do.AlumniSaveInput, operatorID uint64, dataDomainIDs []uint64) (*do.AlumniSaveResult, error) {
+func (s *fakeAlumniStore) Save(_ context.Context, id uint64, input do.AlumniSaveInput, operatorID uint64, scope visibility.Scope) (*do.AlumniSaveResult, error) {
 	s.saveID = id
 	s.saveUserID = operatorID
 	s.saveInput = input
-	s.saveDomainIDs = slices.Clone(dataDomainIDs)
+	s.saveScope = scope
 	if s.saveErr != nil {
 		return nil, s.saveErr
 	}
@@ -266,10 +277,10 @@ func enrollmentsFromInput(alumniID uint64, inputs []do.AlumniEnrollmentInput) []
 	return enrollments
 }
 
-func (s *fakeAlumniStore) Delete(_ context.Context, id uint64, updaterID uint64, dataDomainIDs []uint64) ([]string, error) {
+func (s *fakeAlumniStore) Delete(_ context.Context, id uint64, updaterID uint64, scope visibility.Scope) ([]string, error) {
 	s.deleteID = id
 	s.deleteUserID = updaterID
-	s.deleteDomainIDs = slices.Clone(dataDomainIDs)
+	s.deleteScope = scope
 	return s.deleteKeys, s.deleteErr
 }
 
@@ -773,8 +784,8 @@ func TestAlumniServiceListScopesDomainAndSensitiveSearch(t *testing.T) {
 	if _, err := svc.List(context.Background(), dto.AlumniListRequest{Keyword: "张三"}, viewer); err != nil {
 		t.Fatalf("expected scoped list success, got %v", err)
 	}
-	if !slices.Equal(store.query.DataDomainIDs, []uint64{2}) {
-		t.Fatalf("expected query to be limited to domain 2, got %v", store.query.DataDomainIDs)
+	if !store.queryScope.Allows(2) || store.queryScope.Allows(3) || store.queryScope.IsAll() {
+		t.Fatalf("expected scope to be limited to domain 2, got %+v", store.queryScope)
 	}
 	if store.query.CanReadSensitive {
 		t.Fatal("expected sensitive fields to remain unavailable")
@@ -796,8 +807,8 @@ func TestAlumniServiceListHonorsRequestedDataDomain(t *testing.T) {
 	if _, err := svc.List(context.Background(), dto.AlumniListRequest{DataDomainID: &requestedDomainID}, viewer); err != nil {
 		t.Fatalf("expected requested domain list success, got %v", err)
 	}
-	if !slices.Equal(store.query.DataDomainIDs, []uint64{3}) {
-		t.Fatalf("expected query to be limited to requested domain, got %v", store.query.DataDomainIDs)
+	if !store.queryScope.Allows(3) || store.queryScope.Allows(2) || store.queryScope.IsAll() {
+		t.Fatalf("expected scope to be limited to requested domain, got %+v", store.queryScope)
 	}
 
 	forbiddenDomainID := uint64(4)
@@ -811,15 +822,23 @@ func TestAlumniServiceScopeListQueryPreservesSuperAdminExplicitZero(t *testing.T
 	zero := uint64(0)
 	query := do.AlumniListQuery{DataDomainID: &zero}
 
-	scoped, err := svc.scopeListQuery(query, common.AccessContext{Role: common.RoleSuperAdmin})
+	scoped, scope, err := svc.scopeListQuery(query, common.AccessContext{Role: common.RoleSuperAdmin})
 	if err != nil {
-		t.Fatalf("super admin explicit zero should reach repository, got %v", err)
+		t.Fatalf("super admin explicit zero should produce an empty result, got %v", err)
 	}
-	if scoped.DataDomainID == nil || *scoped.DataDomainID != 0 || len(scoped.DataDomainIDs) != 0 {
-		t.Fatalf("explicit zero filter was changed: %+v", scoped)
+	if scoped.DataDomainID == nil || *scoped.DataDomainID != 0 || !scope.IsNone() {
+		t.Fatalf("explicit zero filter was changed: %+v / %+v", scoped, scope)
 	}
 
-	_, err = svc.scopeListQuery(query, common.AccessContext{Role: common.RoleAdmin, DomainIDs: []uint64{2}})
+	pager, err := svc.List(context.Background(), dto.AlumniListRequest{DataDomainID: &zero}, common.AccessContext{Role: common.RoleSuperAdmin})
+	if err != nil {
+		t.Fatalf("super admin explicit zero list error = %v", err)
+	}
+	if pager.Total != 0 || len(pager.Items) != 0 {
+		t.Fatalf("explicit zero should return an empty page, got %+v", pager)
+	}
+
+	_, _, err = svc.scopeListQuery(query, common.AccessContext{Role: common.RoleAdmin, DomainIDs: []uint64{2}})
 	if !errors.Is(err, common.ErrPermissionDenied) {
 		t.Fatalf("restricted admin explicit zero should be denied, got %v", err)
 	}
@@ -870,8 +889,8 @@ func TestAlumniServiceDetailUpdateAndDeletePassDomainScope(t *testing.T) {
 	if _, err := svc.GetByID(context.Background(), 9, viewer); err != nil {
 		t.Fatalf("expected detail success, got %v", err)
 	}
-	if !slices.Equal(store.getDomainIDs, []uint64{1, 3}) {
-		t.Fatalf("expected detail domain scope, got %v", store.getDomainIDs)
+	if !store.getScope.Allows(1) || !store.getScope.Allows(3) || store.getScope.Allows(2) {
+		t.Fatalf("expected detail domain scope, got %+v", store.getScope)
 	}
 
 	if _, err := svc.Update(context.Background(), viewer, 9, dto.AdminAlumniUpdateRequest{
@@ -883,15 +902,15 @@ func TestAlumniServiceDetailUpdateAndDeletePassDomainScope(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("expected update success, got %v", err)
 	}
-	if !slices.Equal(store.saveDomainIDs, []uint64{1, 3}) {
-		t.Fatalf("expected update domain scope, got %v", store.saveDomainIDs)
+	if !store.saveScope.Allows(1) || !store.saveScope.Allows(3) || store.saveScope.Allows(2) {
+		t.Fatalf("expected update domain scope, got %+v", store.saveScope)
 	}
 
 	if err := svc.Delete(context.Background(), viewer, 9); err != nil {
 		t.Fatalf("expected delete success, got %v", err)
 	}
-	if !slices.Equal(store.deleteDomainIDs, []uint64{1, 3}) {
-		t.Fatalf("expected delete domain scope, got %v", store.deleteDomainIDs)
+	if !store.deleteScope.Allows(1) || !store.deleteScope.Allows(3) || store.deleteScope.Allows(2) {
+		t.Fatalf("expected delete domain scope, got %+v", store.deleteScope)
 	}
 }
 

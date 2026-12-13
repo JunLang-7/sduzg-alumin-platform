@@ -2,6 +2,7 @@ package visibility
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/common"
@@ -78,6 +79,42 @@ func TestNarrowRejectsDomainsOutsideScope(t *testing.T) {
 	}
 	if _, err := None().Narrow(nil); err != nil {
 		t.Fatalf("Narrow(nil) on None error = %v", err)
+	}
+}
+
+func TestFilterReturnsThreeStates(t *testing.T) {
+	cases := []struct {
+		name  string
+		scope Scope
+		kind  FilterKind
+		ids   []uint64
+	}{
+		{"all", All(), FilterAll, nil},
+		{"none", None(), FilterNone, nil},
+		{"set", Of([]uint64{3, 1}), FilterSet, []uint64{3, 1}},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			kind, ids := testCase.scope.Filter()
+			if kind != testCase.kind {
+				t.Fatalf("Filter() kind = %v, want %v", kind, testCase.kind)
+			}
+			if !slices.Equal(ids, testCase.ids) {
+				t.Fatalf("Filter() ids = %v, want %v", ids, testCase.ids)
+			}
+		})
+	}
+}
+
+func TestKeyIsStableAndOrderInsensitive(t *testing.T) {
+	if All().Key() == None().Key() {
+		t.Fatal("all and none must not share a cache key")
+	}
+	if Of([]uint64{2, 1}).Key() != Of([]uint64{1, 2}).Key() {
+		t.Fatal("data domain order must not change the cache key")
+	}
+	if Of([]uint64{1}).Key() == All().Key() || Of([]uint64{1}).Key() == None().Key() {
+		t.Fatal("a restricted scope must not collide with all or none")
 	}
 }
 

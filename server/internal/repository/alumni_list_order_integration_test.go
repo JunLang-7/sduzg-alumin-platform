@@ -7,6 +7,7 @@ import (
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/common"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/do"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/model"
+	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/visibility"
 )
 
 // TestAlumniRepositoryListOrdersByPinyinName 校友名册按姓名拼音升序展示，
@@ -36,11 +37,11 @@ func TestAlumniRepositoryListOrdersByPinyinName(t *testing.T) {
 
 	repo := NewAlumniRepository(tx)
 	// 用年级条件隔离迁移种子自带的「测试校友」，只统计本用例的 8 份档案。
-	query := do.AlumniListQuery{DataDomainIDs: []uint64{mpa.ID}, Grade: "2019级", Page: common.PageQuery{Page: 1, PageSize: 100}}
-	query = query.Normalize()
+	query := do.AlumniListQuery{Grade: "2019级", Page: common.PageQuery{Page: 1, PageSize: 100}}.Normalize()
+	scope := visibility.Of([]uint64{mpa.ID})
 
 	// List：分页接口按拼音序返回。
-	records, total, err := repo.List(ctx, query)
+	records, total, err := repo.List(ctx, query, scope)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +65,7 @@ func TestAlumniRepositoryListOrdersByPinyinName(t *testing.T) {
 	}
 
 	// FindOnly：缓存计数路径与 List 同序。
-	only, err := repo.FindOnly(ctx, query)
+	only, err := repo.FindOnly(ctx, query, scope)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +76,7 @@ func TestAlumniRepositoryListOrdersByPinyinName(t *testing.T) {
 	}
 
 	// ListAll：导出与列表同序。
-	rows, err := repo.ListAll(ctx, query)
+	rows, err := repo.ListAll(ctx, query, scope)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,10 +87,10 @@ func TestAlumniRepositoryListOrdersByPinyinName(t *testing.T) {
 	}
 
 	// 删除拼音靠前的档案后，剩余名册仍按拼音序且不跳变。
-	if _, err := repo.Delete(ctx, ids["安一"], 1, []uint64{mpa.ID}); err != nil {
+	if _, err := repo.Delete(ctx, ids["安一"], 1, scope); err != nil {
 		t.Fatal(err)
 	}
-	records, _, err = repo.List(ctx, query)
+	records, _, err = repo.List(ctx, query, scope)
 	if err != nil {
 		t.Fatal(err)
 	}

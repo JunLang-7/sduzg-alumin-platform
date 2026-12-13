@@ -12,6 +12,7 @@ import (
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/dto"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/model"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/repository"
+	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/visibility"
 )
 
 type fakeAuditStore struct {
@@ -37,14 +38,14 @@ func (s *fakeAuditStore) GetByID(_ context.Context, id uint64, query do.AuditQue
 
 type fakeAuditAlumniStore struct {
 	*fakeAlumniStore
-	profile      *model.AlumniProfile
-	enrollments  []*model.AlumniEnrollment
-	getDomainIDs []uint64
-	err          error
+	profile     *model.AlumniProfile
+	enrollments []*model.AlumniEnrollment
+	getScope    visibility.Scope
+	err         error
 }
 
-func (s *fakeAuditAlumniStore) GetDetail(_ context.Context, id uint64, dataDomainIDs []uint64) (*do.AlumniRecord, error) {
-	s.getDomainIDs = append([]uint64(nil), dataDomainIDs...)
+func (s *fakeAuditAlumniStore) GetDetail(_ context.Context, id uint64, scope visibility.Scope) (*do.AlumniRecord, error) {
+	s.getScope = scope
 	if s.err != nil {
 		return nil, s.err
 	}
@@ -414,8 +415,8 @@ func TestAuditServiceBatchDetailLoadsCompleteSensitiveFieldsWithPermission(t *te
 			t.Fatalf("authorized field %q = %q, want %q; values=%+v", field, values[field], want, values)
 		}
 	}
-	if len(alumniStore.getDomainIDs) != 1 || alumniStore.getDomainIDs[0] != 2 {
-		t.Fatalf("authorized lookup used unexpected domains: %+v", alumniStore.getDomainIDs)
+	if !alumniStore.getScope.Allows(2) || alumniStore.getScope.Allows(3) || alumniStore.getScope.IsAll() {
+		t.Fatalf("authorized lookup used unexpected scope: %+v", alumniStore.getScope)
 	}
 }
 

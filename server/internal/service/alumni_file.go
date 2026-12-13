@@ -219,10 +219,7 @@ func (s *AlumniFileService) ListFiles(ctx context.Context, operator common.Acces
 	if !operator.HasPermission(common.PermissionAlumniFilesManage) {
 		return nil, common.ErrPermissionDenied
 	}
-	if visibility.From(operator).IsNone() {
-		return nil, common.ErrAlumniNotFound
-	}
-	record, err := s.alumni.GetDetail(ctx, alumniID, operator.DomainIDs)
+	record, err := s.alumni.GetDetail(ctx, alumniID, visibility.From(operator))
 	if err != nil {
 		return nil, err
 	}
@@ -326,10 +323,7 @@ func (s *AlumniFileService) getAccessibleEnrollment(ctx context.Context, operato
 	if !operator.HasPermission(common.PermissionAlumniFilesManage) {
 		return nil, common.ErrPermissionDenied
 	}
-	if visibility.From(operator).IsNone() {
-		return nil, common.ErrEnrollmentNotFound
-	}
-	return s.alumni.GetEnrollment(ctx, alumniID, enrollmentID, operator.DomainIDs)
+	return s.alumni.GetEnrollment(ctx, alumniID, enrollmentID, visibility.From(operator))
 }
 
 // RemoveObjects 在保存事务提交后清理被移除文件的 MinIO 对象（best-effort）。

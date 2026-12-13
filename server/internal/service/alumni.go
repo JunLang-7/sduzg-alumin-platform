@@ -126,24 +126,26 @@ func assignEnrollmentDomain(item *do.AlumniEnrollmentInput, operator common.Acce
 	return nil
 }
 
-// scopeListQuery 把调用者可访问的数据域写入查询条件。
-// 阶段 1 仓储仍接收数据域切片，但判断统一来自 visibility.Scope。
-func (s *AlumniService) scopeListQuery(query do.AlumniListQuery, viewer common.AccessContext) (do.AlumniListQuery, error) {
+// scopeListQuery 解析用户指定的数据域筛选，并返回本次查询的有效范围。
+func (s *AlumniService) scopeListQuery(query do.AlumniListQuery, viewer common.AccessContext) (do.AlumniListQuery, visibility.Scope, error) {
 	scope := visibility.From(viewer)
 	if query.DataDomainID != nil {
-		// 超级管理员沿用旧筛选行为，显式 0 也交给仓储按原值查询。
-		if !viewer.IsSuperAdmin() {
-			if _, err := scope.Narrow(query.DataDomainID); err != nil {
-				return query, err
-			}
+		if explicitEmptyDomainFilter(query, viewer) {
+			// 超级管理员显式传 0 沿用旧行为：筛选到不存在的域，返回空结果。
+			return query.Normalize(), visibility.None(), nil
 		}
-		query.DataDomainIDs = []uint64{*query.DataDomainID}
-	} else if scope.IsNone() {
-		return query, common.ErrPermissionDenied
-	} else {
-		query.DataDomainIDs = append([]uint64(nil), viewer.DomainIDs...)
+		narrowed, err := scope.Narrow(query.DataDomainID)
+		if err != nil {
+			return query, visibility.None(), err
+		}
+		scope = narrowed
 	}
-	return query.Normalize(), nil
+	return query.Normalize(), scope, nil
+}
+
+// explicitEmptyDomainFilter 报告是否显式筛选到不存在的域 0。
+func explicitEmptyDomainFilter(query do.AlumniListQuery, viewer common.AccessContext) bool {
+	return viewer.IsSuperAdmin() && query.DataDomainID != nil && *query.DataDomainID == 0
 }
 
 // List 根据查询条件分页获取校友列表，一人一行。
@@ -157,9 +159,15 @@ func (s *AlumniService) List(ctx context.Context, req dto.AlumniListRequest, vie
 		(query.WorkUnit != "" || query.Position != "" || query.Mobile != "") {
 		return empty, common.ErrPermissionDenied
 	}
-	query, err := s.scopeListQuery(query, viewer)
+	query, scope, err := s.scopeListQuery(query, viewer)
 	if err != nil {
 		return empty, err
+	}
+	if scope.IsNone() {
+		if explicitEmptyDomainFilter(query, viewer) {
+			return empty, nil
+		}
+		return empty, common.ErrPermissionDenied
 	}
 	query.CanReadSensitive = viewer.HasPermission(common.PermissionAlumniSensitiveRead)
 
@@ -168,8 +176,8 @@ func (s *AlumniService) List(ctx context.Context, req dto.AlumniListRequest, vie
 		return empty, err
 	}
 
-	// 无过滤条件且无数据域范围时优先用缓存计数，跳过 DB COUNT(*)
-	if query.IsUnfiltered() && len(query.DataDomainIDs) == 0 && s.countCache != nil {
+	// 无过滤条件且不受数据域限制时优先用缓存计数，跳过 DB COUNT(*)
+	if query.IsUnfiltered() && scope.IsAll() && s.countCache != nil {
 		total, hit, _ := s.countCache.Get(ctx)
 		if !hit {
 			if n, err := s.alumni.CountActive(ctx); err == nil {
@@ -177,7 +185,7 @@ func (s *AlumniService) List(ctx context.Context, req dto.AlumniListRequest, vie
 				_ = s.countCache.Set(ctx, n)
 			}
 		}
-		records, err := s.alumni.FindOnly(ctx, query)
+		records, err := s.alumni.FindOnly(ctx, query, scope)
 		if err != nil {
 			return empty, err
 		}
@@ -186,7 +194,7 @@ func (s *AlumniService) List(ctx context.Context, req dto.AlumniListRequest, vie
 		return common.NewPager(mapped, query.Page, total), nil
 	}
 
-	records, total, err := s.alumni.List(ctx, query)
+	records, total, err := s.alumni.List(ctx, query, scope)
 	if errors.Is(err, common.ErrDatabaseUnavailable) {
 		logger.Error("database is unavailable", zap.Error(err))
 		return empty, common.ErrDatabaseUnavailable
@@ -208,10 +216,7 @@ func (s *AlumniService) GetByID(ctx context.Context, id uint64, viewer common.Ac
 		return nil, common.ErrDatabaseUnavailable
 	}
 
-	if visibility.From(viewer).IsNone() {
-		return nil, common.ErrAlumniNotFound
-	}
-	record, err := s.alumni.GetDetail(ctx, id, viewer.DomainIDs)
+	record, err := s.alumni.GetDetail(ctx, id, visibility.From(viewer))
 	if errors.Is(err, common.ErrDatabaseUnavailable) {
 		logger.Error("database is unavailable", zap.Uint64("alumni_id", id), zap.Error(err))
 		return nil, common.ErrDatabaseUnavailable
@@ -337,12 +342,9 @@ func (s *AlumniService) Update(ctx context.Context, operator common.AccessContex
 		}
 	}
 
-	if visibility.From(operator).IsNone() {
-		return nil, common.ErrAlumniNotFound
-	}
-	domainIDs := operator.DomainIDs
+	scope := visibility.From(operator)
 
-	before, err := s.alumni.GetDetail(ctx, id, domainIDs)
+	before, err := s.alumni.GetDetail(ctx, id, scope)
 	if errors.Is(err, common.ErrAlumniNotFound) {
 		return nil, common.ErrAlumniNotFound
 	}
@@ -421,7 +423,7 @@ func (s *AlumniService) Update(ctx context.Context, operator common.AccessContex
 		return nil, err
 	}
 
-	result, err := s.alumni.Save(ctx, id, input, operator.UserID, domainIDs)
+	result, err := s.alumni.Save(ctx, id, input, operator.UserID, scope)
 	switch {
 	case errors.Is(err, common.ErrDatabaseUnavailable):
 		logger.Error("database is unavailable", zap.Uint64("operator_id", operator.UserID), zap.Uint64("alumni_id", id), zap.Error(err))
@@ -550,15 +552,12 @@ func (s *AlumniService) Delete(ctx context.Context, operator common.AccessContex
 		return common.ErrPermissionDenied
 	}
 
-	if visibility.From(operator).IsNone() {
-		return common.ErrAlumniNotFound
-	}
-	domainIDs := operator.DomainIDs
+	scope := visibility.From(operator)
 	var before *do.AlumniRecord
 	if s.auditWriter != nil && s.users != nil {
-		before, _ = s.alumni.GetDetail(ctx, id, domainIDs)
+		before, _ = s.alumni.GetDetail(ctx, id, scope)
 	}
-	objectKeys, err := s.alumni.Delete(ctx, id, operator.UserID, domainIDs)
+	objectKeys, err := s.alumni.Delete(ctx, id, operator.UserID, scope)
 	if err != nil {
 		switch {
 		case errors.Is(err, common.ErrDatabaseUnavailable):
@@ -621,7 +620,7 @@ func (s *AlumniService) UpdateMe(ctx context.Context, access common.AccessContex
 	var domainIDs []uint64
 	if s.auditWriter != nil && s.users != nil {
 		before, _ = s.alumni.GetPersonalProfile(ctx, alumniID)
-		if record, err := s.alumni.GetDetail(ctx, alumniID, nil); err == nil {
+		if record, err := s.alumni.GetDetail(ctx, alumniID, visibility.All()); err == nil {
 			domainIDs = enrollmentDomainIDs(record.Enrollments)
 		}
 	}

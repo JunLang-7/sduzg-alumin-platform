@@ -13,6 +13,7 @@ import (
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/middleware"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/model"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/service"
+	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/visibility"
 	"github.com/gin-gonic/gin"
 )
 
@@ -23,7 +24,7 @@ type lifecycleStore struct {
 	saveErr    error
 }
 
-func (s *lifecycleStore) GetDetail(context.Context, uint64, []uint64) (*do.AlumniRecord, error) {
+func (s *lifecycleStore) GetDetail(context.Context, uint64, visibility.Scope) (*do.AlumniRecord, error) {
 	return &do.AlumniRecord{
 		Profile: &model.AlumniProfile{ID: 42, Name: "李四", Status: common.AlumniStatusActive, Version: 3},
 		Enrollments: []*model.AlumniEnrollment{{
@@ -33,7 +34,7 @@ func (s *lifecycleStore) GetDetail(context.Context, uint64, []uint64) (*do.Alumn
 	}, nil
 }
 
-func (s *lifecycleStore) Save(context.Context, uint64, do.AlumniSaveInput, uint64, []uint64) (*do.AlumniSaveResult, error) {
+func (s *lifecycleStore) Save(context.Context, uint64, do.AlumniSaveInput, uint64, visibility.Scope) (*do.AlumniSaveResult, error) {
 	if s.saveErr != nil {
 		return nil, s.saveErr
 	}
@@ -163,23 +164,23 @@ func TestCreateHandlerRejectsIncompatibleTrainingLevelAndCategory(t *testing.T) 
 // stubCreateStore 只用于新增组合校验：请求在服务层被拒绝，不应触达仓储。
 type stubCreateStore struct{}
 
-func (stubCreateStore) List(context.Context, do.AlumniListQuery) ([]do.AlumniRecord, int64, error) {
+func (stubCreateStore) List(context.Context, do.AlumniListQuery, visibility.Scope) ([]do.AlumniRecord, int64, error) {
 	return nil, 0, nil
 }
-func (stubCreateStore) FindOnly(context.Context, do.AlumniListQuery) ([]do.AlumniRecord, error) {
+func (stubCreateStore) FindOnly(context.Context, do.AlumniListQuery, visibility.Scope) ([]do.AlumniRecord, error) {
 	return nil, nil
 }
-func (stubCreateStore) ListAll(context.Context, do.AlumniListQuery) ([]do.AlumniExportRow, error) {
+func (stubCreateStore) ListAll(context.Context, do.AlumniListQuery, visibility.Scope) ([]do.AlumniExportRow, error) {
 	return nil, nil
 }
 func (stubCreateStore) CountActive(context.Context) (int64, error) { return 0, nil }
-func (stubCreateStore) GetDetail(context.Context, uint64, []uint64) (*do.AlumniRecord, error) {
+func (stubCreateStore) GetDetail(context.Context, uint64, visibility.Scope) (*do.AlumniRecord, error) {
 	return nil, common.ErrAlumniNotFound
 }
 func (stubCreateStore) GetPersonalProfile(context.Context, uint64) (*model.AlumniProfile, error) {
 	return nil, common.ErrAlumniNotFound
 }
-func (stubCreateStore) GetEnrollment(context.Context, uint64, uint64, []uint64) (*model.AlumniEnrollment, error) {
+func (stubCreateStore) GetEnrollment(context.Context, uint64, uint64, visibility.Scope) (*model.AlumniEnrollment, error) {
 	return nil, common.ErrEnrollmentNotFound
 }
 func (stubCreateStore) Create(context.Context, do.AlumniCreateInput, uint64) (*do.AlumniRecord, error) {
@@ -188,10 +189,10 @@ func (stubCreateStore) Create(context.Context, do.AlumniCreateInput, uint64) (*d
 func (stubCreateStore) BatchCreate(context.Context, []do.AlumniCreateInput, uint64, func([]uint64) (*model.OperationLog, error)) ([]uint64, error) {
 	return nil, nil
 }
-func (stubCreateStore) Save(context.Context, uint64, do.AlumniSaveInput, uint64, []uint64) (*do.AlumniSaveResult, error) {
+func (stubCreateStore) Save(context.Context, uint64, do.AlumniSaveInput, uint64, visibility.Scope) (*do.AlumniSaveResult, error) {
 	return nil, common.ErrAlumniNotFound
 }
-func (stubCreateStore) Delete(context.Context, uint64, uint64, []uint64) ([]string, error) {
+func (stubCreateStore) Delete(context.Context, uint64, uint64, visibility.Scope) ([]string, error) {
 	return nil, nil
 }
 func (stubCreateStore) UpdateEditableFields(context.Context, uint64, uint64, do.AlumniEditableProfile) error {
