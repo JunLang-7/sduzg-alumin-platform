@@ -83,6 +83,46 @@ func TestExportXlsxFormat(t *testing.T) {
 	}
 }
 
+func TestAlumniSheetColumnsDriveExport(t *testing.T) {
+	if len(alumniExportColumnHeaders) != len(alumniSheetColumns) {
+		t.Fatalf("headers = %d, columns = %d", len(alumniExportColumnHeaders), len(alumniSheetColumns))
+	}
+	for i, column := range alumniSheetColumns {
+		if alumniExportColumnHeaders[i] != column.header {
+			t.Fatalf("header %d = %q, want %q", i, alumniExportColumnHeaders[i], column.header)
+		}
+	}
+
+	profile := &model.AlumniProfile{Name: "张三", Industry: new("教育")}
+	enrollment := &model.AlumniEnrollment{TrainingLevel: common.TrainingLevelMaster, Grade: "2020级"}
+	row := exportRow(do.AlumniExportRow{Profile: profile, Enrollment: enrollment}, "mpa")
+	if len(row) != len(alumniSheetColumns) {
+		t.Fatalf("row values = %d, columns = %d", len(row), len(alumniSheetColumns))
+	}
+	if row[0] != "张三" || row[1] != "硕士" || row[2] != "2020级" || row[9] != "教育" || row[len(row)-1] != "mpa" {
+		t.Fatalf("unexpected row values: %v", row)
+	}
+}
+
+func TestExportTemplateUsesSheetColumns(t *testing.T) {
+	result, err := NewAlumniService(nil, nil).ExportTemplate(context.Background())
+	if err != nil {
+		t.Fatalf("expected template success, got %v", err)
+	}
+	f, err := excelize.OpenReader(bytes.NewReader(result.Data))
+	if err != nil {
+		t.Fatalf("failed to open template: %v", err)
+	}
+	defer f.Close()
+	rows, err := f.GetRows("Sheet1")
+	if err != nil {
+		t.Fatalf("failed to read template rows: %v", err)
+	}
+	if len(rows) == 0 || !equalStrings(rows[0], alumniExportColumnHeaders) {
+		t.Fatalf("template headers = %v, want %v", rows, alumniExportColumnHeaders)
+	}
+}
+
 func TestExportCsvFormat(t *testing.T) {
 	profiles, enrollments := testExportRecord("张三", 3, "2020级")
 	store := &fakeAlumniStore{items: profiles, itemEnrollments: enrollments}
