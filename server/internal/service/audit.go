@@ -39,9 +39,7 @@ func (s *AuditService) List(ctx context.Context, access common.AccessContext, re
 	if !access.IsAdministrator() {
 		return common.NewPager[dto.AuditOperation](nil, query.Page, 0), common.ErrPermissionDenied
 	}
-	query = applyAuditAccess(query, access)
-
-	items, total, err := s.audits.List(ctx, query)
+	items, total, err := s.audits.List(ctx, query, visibility.From(access))
 	if err != nil {
 		return common.NewPager[dto.AuditOperation](nil, query.Page, 0), err
 	}
@@ -61,7 +59,7 @@ func (s *AuditService) Detail(ctx context.Context, access common.AccessContext, 
 	if !access.IsAdministrator() {
 		return nil, common.ErrPermissionDenied
 	}
-	item, err := s.audits.GetByID(ctx, id, applyAuditAccess(do.AuditQuery{TargetID: targetID}, access))
+	item, err := s.audits.GetByID(ctx, id, do.AuditQuery{TargetID: targetID}, visibility.From(access))
 	if err != nil {
 		return nil, err
 	}
@@ -88,15 +86,6 @@ func (s *AuditService) Detail(ctx context.Context, access common.AccessContext, 
 		return nil, err
 	}
 	return &result, nil
-}
-
-func applyAuditAccess(query do.AuditQuery, access common.AccessContext) do.AuditQuery {
-	if visibility.From(access).IsAll() {
-		return query
-	}
-	query.RestrictToDataDomains = true
-	query.DataDomainIDs = append([]uint64(nil), access.DomainIDs...)
-	return query
 }
 
 func mapAuditOperation(item repository.AuditEntry, profileID *uint64, includeChanges bool, sensitiveReadable bool) dto.AuditOperation {

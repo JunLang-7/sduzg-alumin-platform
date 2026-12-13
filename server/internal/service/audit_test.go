@@ -22,17 +22,21 @@ type fakeAuditStore struct {
 	detail      *repository.AuditEntry
 	detailErr   error
 	listQuery   do.AuditQuery
+	listScope   visibility.Scope
 	detailQuery uint64
+	detailScope visibility.Scope
 }
 
-func (s *fakeAuditStore) List(_ context.Context, query do.AuditQuery) ([]repository.AuditEntry, int64, error) {
+func (s *fakeAuditStore) List(_ context.Context, query do.AuditQuery, scope visibility.Scope) ([]repository.AuditEntry, int64, error) {
 	s.listQuery = query
+	s.listScope = scope
 	return s.items, s.total, s.listErr
 }
 
-func (s *fakeAuditStore) GetByID(_ context.Context, id uint64, query do.AuditQuery) (*repository.AuditEntry, error) {
+func (s *fakeAuditStore) GetByID(_ context.Context, id uint64, query do.AuditQuery, scope visibility.Scope) (*repository.AuditEntry, error) {
 	s.detailQuery = id
 	s.listQuery = query
+	s.detailScope = scope
 	return s.detail, s.detailErr
 }
 
@@ -436,23 +440,52 @@ func TestAuditServiceRestrictsAdminHistoryToAssignedDomains(t *testing.T) {
 	if err != nil {
 		t.Fatalf("List() error = %v", err)
 	}
-	if !store.listQuery.RestrictToDataDomains {
-		t.Fatal("expected admin audit query to be restricted to data domains")
+	scope := store.listScope
+	if scope.IsAll() || scope.IsNone() {
+		t.Fatalf("expected admin audit scope to be limited to assigned domains: %+v", scope)
 	}
-	if len(store.listQuery.DataDomainIDs) != 2 || store.listQuery.DataDomainIDs[0] != 2 || store.listQuery.DataDomainIDs[1] != 7 {
-		t.Fatalf("unexpected allowed domains: %+v", store.listQuery.DataDomainIDs)
+	if !scope.Allows(2) || !scope.Allows(7) || scope.Allows(3) {
+		t.Fatalf("unexpected scoped audit access: %+v", scope)
+	}
+}
+
+func TestAuditServicePassesEmptyScopeForAdminWithoutDomains(t *testing.T) {
+	store := &fakeAuditStore{detail: &repository.AuditEntry{ID: 19}}
+
+	_, err := NewAuditService(store).List(context.Background(), common.AccessContext{Role: common.RoleAdmin}, dto.AuditListRequest{})
+	if err != nil {
+		t.Fatalf("List() error = %v", err)
+	}
+	if !store.listScope.IsNone() {
+		t.Fatalf("admin without domains must get an empty audit scope: %+v", store.listScope)
+	}
+
+	_, err = NewAuditService(store).Detail(context.Background(), common.AccessContext{Role: common.RoleAdmin}, 19, nil)
+	if err != nil {
+		t.Fatalf("Detail() error = %v", err)
+	}
+	if !store.detailScope.IsNone() {
+		t.Fatalf("admin without domains must get an empty detail scope: %+v", store.detailScope)
 	}
 }
 
 func TestAuditServiceAllowsSuperAdminHistoryAcrossDomains(t *testing.T) {
-	store := &fakeAuditStore{}
+	store := &fakeAuditStore{detail: &repository.AuditEntry{ID: 19}}
 
 	_, err := NewAuditService(store).List(context.Background(), common.AccessContext{Role: common.RoleSuperAdmin}, dto.AuditListRequest{})
 	if err != nil {
 		t.Fatalf("List() error = %v", err)
 	}
-	if store.listQuery.RestrictToDataDomains {
-		t.Fatal("super admin history should not be restricted to assigned domains")
+	if !store.listScope.IsAll() {
+		t.Fatalf("super admin history should not be restricted to assigned domains: %+v", store.listScope)
+	}
+
+	_, err = NewAuditService(store).Detail(context.Background(), common.AccessContext{Role: common.RoleSuperAdmin}, 19, nil)
+	if err != nil {
+		t.Fatalf("Detail() error = %v", err)
+	}
+	if !store.detailScope.IsAll() {
+		t.Fatalf("super admin detail should not be restricted to assigned domains: %+v", store.detailScope)
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/common"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/do"
 	querypkg "github.com/JunLang-7/sduzg-alumin-platform/server/internal/query"
+	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/visibility"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"gorm.io/hints"
@@ -49,9 +50,13 @@ type AuditEntry struct {
 }
 
 // AuditStore 提供操作历史的只读查询能力。
+//
+// scope 是本次请求可见的数据域范围：All 不加数据域条件，None 返回空结果，
+// Domains 只返回声明范围与请求范围相交的事件。范围三态由 visibility.Scope 统一表达，
+// 查询结构不再单独携带数据域切片。
 type AuditStore interface {
-	List(ctx context.Context, query do.AuditQuery) ([]AuditEntry, int64, error)
-	GetByID(ctx context.Context, id uint64, query do.AuditQuery) (*AuditEntry, error)
+	List(ctx context.Context, query do.AuditQuery, scope visibility.Scope) ([]AuditEntry, int64, error)
+	GetByID(ctx context.Context, id uint64, query do.AuditQuery, scope visibility.Scope) (*AuditEntry, error)
 }
 
 type AuditRepository struct {
@@ -62,21 +67,25 @@ func NewAuditRepository(db *gorm.DB) *AuditRepository {
 	return &AuditRepository{db: db}
 }
 
-func (r *AuditRepository) List(ctx context.Context, listQuery do.AuditQuery) ([]AuditEntry, int64, error) {
+func (r *AuditRepository) List(ctx context.Context, listQuery do.AuditQuery, scope visibility.Scope) ([]AuditEntry, int64, error) {
 	if r.db == nil {
 		return nil, 0, common.ErrDatabaseUnavailable
+	}
+	if scope.IsNone() {
+		// 没有可见数据域时直接返回空结果，连计数查询也不必发出。
+		return nil, 0, nil
 	}
 
 	listQuery = listQuery.Normalize()
 	countDB := r.scopeQuery(ctx)
-	countDB = applyAuditFilters(countDB, listQuery)
+	countDB = applyAuditFilters(countDB, listQuery, scope)
 	var total int64
 	if err := countDB.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 
 	query := applyAuditSortIndex(r.listQuery(ctx))
-	query = applyAuditFilters(query, listQuery)
+	query = applyAuditFilters(query, listQuery, scope)
 	var items []AuditEntry
 	if err := query.
 		Order(clause.OrderBy{
@@ -96,11 +105,12 @@ func (r *AuditRepository) List(ctx context.Context, listQuery do.AuditQuery) ([]
 	return items, total, nil
 }
 
-func (r *AuditRepository) GetByID(ctx context.Context, id uint64, listQuery do.AuditQuery) (*AuditEntry, error) {
+func (r *AuditRepository) GetByID(ctx context.Context, id uint64, listQuery do.AuditQuery, scope visibility.Scope) (*AuditEntry, error) {
 	if r.db == nil {
 		return nil, common.ErrDatabaseUnavailable
 	}
-	if id == 0 {
+	if id == 0 || scope.IsNone() {
+		// 无可见数据域与记录不存在对外表现一致，避免泄露记录是否存在。
 		return nil, common.ErrAuditNotFound
 	}
 
@@ -110,7 +120,7 @@ func (r *AuditRepository) GetByID(ctx context.Context, id uint64, listQuery do.A
 	result := r.detailQuery(ctx).
 		Where(operationLogQuery.ID.Eq(id)).
 		Where(operationLogQuery.TargetType.In(auditTargetAlumni, auditTargetBatch)).
-		Scopes(func(db *gorm.DB) *gorm.DB { return applyAuditFilters(db, listQuery) }).
+		Scopes(func(db *gorm.DB) *gorm.DB { return applyAuditFilters(db, listQuery, scope) }).
 		Limit(1).
 		Scan(&item)
 	if result.Error != nil {
@@ -191,14 +201,15 @@ func applyAuditSortIndex(db *gorm.DB) *gorm.DB {
 	return db.Clauses(hints.New("INDEX(logs " + auditSortIndex + ")"))
 }
 
-func applyAuditFilters(db *gorm.DB, auditQuery do.AuditQuery) *gorm.DB {
+func applyAuditFilters(db *gorm.DB, auditQuery do.AuditQuery, scope visibility.Scope) *gorm.DB {
+	filterKind, domainIDs := scope.Filter()
+	if filterKind == visibility.FilterNone {
+		return db.Where("1 = 0")
+	}
 	operationLogQuery := querypkg.Use(db).OperationLog.As("logs")
 	var authorizedDomains string
-	if auditQuery.RestrictToDataDomains {
-		if len(auditQuery.DataDomainIDs) == 0 {
-			return db.Where("1 = 0")
-		}
-		domainJSON, _ := json.Marshal(auditQuery.DataDomainIDs)
+	if filterKind == visibility.FilterSet {
+		domainJSON, _ := json.Marshal(domainIDs)
 		authorizedDomains = string(domainJSON)
 	}
 
@@ -216,7 +227,7 @@ func applyAuditFilters(db *gorm.DB, auditQuery do.AuditQuery) *gorm.DB {
 		db = db.Where(clause.Or(
 			clause.And(operationLogQuery.TargetType.Eq(auditTargetAlumni),
 				operationLogQuery.TargetID.Eq(*auditQuery.TargetID)),
-			auditBatchMemberFilter(*auditQuery.TargetID, authorizedDomains, auditQuery.DataDomainIDs),
+			auditBatchMemberFilter(*auditQuery.TargetID, filterKind, authorizedDomains, domainIDs),
 		))
 	}
 	if auditQuery.ManagementScope != "" {
@@ -228,7 +239,7 @@ func applyAuditFilters(db *gorm.DB, auditQuery do.AuditQuery) *gorm.DB {
 			),
 		)
 	}
-	if auditQuery.RestrictToDataDomains {
+	if filterKind == visibility.FilterSet {
 		// 新日志与迁移后的旧日志都在 detail.data_domain_ids 中声明归属数据域；
 		// 缺失该字段的少数历史事件（如校友本人早期自助修改）按该校友当前可访问学籍
 		// 保守兜底，仍要求至少一段在授权范围内。
@@ -247,7 +258,7 @@ func applyAuditFilters(db *gorm.DB, auditQuery do.AuditQuery) *gorm.DB {
 				gorm.Expr(
 					"EXISTS (SELECT 1 FROM alumni_enrollments AS ae WHERE ae.alumni_id = logs.target_id AND ae.status = ? AND ae.deleted_at IS NULL AND ae.data_domain_id IN ?)",
 					common.AlumniStatusActive,
-					auditQuery.DataDomainIDs,
+					domainIDs,
 				),
 			),
 		))
@@ -263,7 +274,7 @@ func applyAuditFilters(db *gorm.DB, auditQuery do.AuditQuery) *gorm.DB {
 	return db
 }
 
-func auditBatchMemberFilter(alumniID uint64, authorizedDomains string, domainIDs []uint64) clause.Expression {
+func auditBatchMemberFilter(alumniID uint64, filterKind visibility.FilterKind, authorizedDomains string, domainIDs []uint64) clause.Expression {
 	memberPath := `$.batch_member_domains."` + strconv.FormatUint(alumniID, 10) + `"`
 	var member clause.Expression = gorm.Expr("JSON_EXTRACT(logs.detail, ?) IS NOT NULL", memberPath)
 	var legacyMember clause.Expression = gorm.Expr(`
@@ -271,7 +282,8 @@ func auditBatchMemberFilter(alumniID uint64, authorizedDomains string, domainIDs
 		AND JSON_CONTAINS(JSON_EXTRACT(logs.detail, '$.batch_created_alumni'),
 			JSON_OBJECT('id', CAST(? AS UNSIGNED)))`, alumniID)
 	isImport := gorm.Expr("logs.target_type = ? AND logs.action = 'import'", auditTargetBatch)
-	if authorizedDomains == "" {
+	if filterKind == visibility.FilterAll {
+		// 不受数据域限制时，批次里出现过该成员即可见。
 		return clause.And(isImport, clause.Or(member, legacyMember))
 	}
 

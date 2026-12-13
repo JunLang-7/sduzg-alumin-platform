@@ -60,6 +60,12 @@ func (s *AlumniService) Import(ctx context.Context, operator common.AccessContex
 		return nil, err
 	}
 	targetProfile := do.AlumniEnrollmentInput{DataDomainID: targetDomainID}
+	// 审计明细的管理范围与请求使用同一个 Scope：明确目标数据域时只记该域，
+	// 逐行选择数据域时记录管理员的完整授权范围。
+	auditScope := scope
+	if targetDomainID != 0 {
+		auditScope = visibility.Of([]uint64{targetDomainID})
+	}
 
 	data, err := io.ReadAll(file)
 	if err != nil {
@@ -270,7 +276,7 @@ func (s *AlumniService) Import(ctx context.Context, operator common.AccessContex
 	for _, input := range inputs {
 		result.Success += len(input.Enrollments)
 	}
-	auditMetadata := s.importAuditMetadata(ctx, inputs, result)
+	auditMetadata := s.importAuditMetadata(ctx, auditScope, inputs, result)
 	if len(inputs) == 0 {
 		// 所有行均被跳过时没有档案写入，审计失败只记录告警并返回逐行结果。
 		if s.opLogger != nil {
@@ -562,7 +568,7 @@ type importAuditDetail struct {
 	BatchHiddenSensitiveCount   int                `json:"batch_hidden_sensitive_count,omitempty"`
 }
 
-func (s *AlumniService) importAuditMetadata(ctx context.Context, inputs []do.AlumniCreateInput, result *dto.AlumniImportResult) importAuditDetail {
+func (s *AlumniService) importAuditMetadata(ctx context.Context, scope visibility.Scope, inputs []do.AlumniCreateInput, result *dto.AlumniImportResult) importAuditDetail {
 	domainSet := make(map[uint64]struct{})
 	sensitiveFieldsIncluded := false
 	for _, input := range inputs {
@@ -588,7 +594,7 @@ func (s *AlumniService) importAuditMetadata(ctx context.Context, inputs []do.Alu
 		SensitiveFieldsIncluded:   sensitiveFieldsIncluded,
 		TargetName:                "校友档案批量导入",
 		TargetMeta:                fmt.Sprintf("%d 条校友档案", result.Success),
-		ManagementScope:           s.importManagementScope(ctx, domainIDs),
+		ManagementScope:           s.auditManagementScope(ctx, scope),
 		Source:                    "admin_import",
 		Reason:                    "导入校友档案",
 		Status:                    "applied",
@@ -654,25 +660,29 @@ func buildImportAudit(operator common.AccessContext, inputs []do.AlumniCreateInp
 	}, nil
 }
 
-func (s *AlumniService) importManagementScope(ctx context.Context, domainIDs []uint64) string {
-	if len(domainIDs) == 0 || s.dataDomains == nil {
+// auditManagementScope 把统一的数据域范围渲染为审计明细里的管理范围名称。
+// 范围本身仍由 visibility.Scope 决定，这里只负责 ID 到名称的映射；
+// 无可见域、范围不受限或名称缺失时沿用默认文案。
+func (s *AlumniService) auditManagementScope(ctx context.Context, scope visibility.Scope) string {
+	filterKind, domainIDs := scope.Filter()
+	if filterKind != visibility.FilterSet || s.dataDomains == nil {
 		return defaultAuditScope
 	}
 	domains, err := s.dataDomains.ListActiveDataDomains(ctx)
 	if err != nil {
 		return defaultAuditScope
 	}
-	wanted := make(map[uint64]struct{}, len(domainIDs))
-	for _, id := range domainIDs {
-		wanted[id] = struct{}{}
-	}
-	names := make([]string, 0, len(domainIDs))
+	namesByID := make(map[uint64]string, len(domains))
 	for _, domain := range domains {
 		if domain == nil {
 			continue
 		}
-		if _, ok := wanted[domain.ID]; ok {
-			names = append(names, domain.Name)
+		namesByID[domain.ID] = domain.Name
+	}
+	names := make([]string, 0, len(domainIDs))
+	for _, id := range domainIDs {
+		if name := namesByID[id]; name != "" {
+			names = append(names, name)
 		}
 	}
 	if len(names) == 0 {
