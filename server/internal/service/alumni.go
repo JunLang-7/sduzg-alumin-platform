@@ -131,8 +131,11 @@ func assignEnrollmentDomain(item *do.AlumniEnrollmentInput, operator common.Acce
 func (s *AlumniService) scopeListQuery(query do.AlumniListQuery, viewer common.AccessContext) (do.AlumniListQuery, error) {
 	scope := visibility.From(viewer)
 	if query.DataDomainID != nil {
-		if _, err := scope.Narrow(query.DataDomainID); err != nil {
-			return query, err
+		// 超级管理员沿用旧筛选行为，显式 0 也交给仓储按原值查询。
+		if !viewer.IsSuperAdmin() {
+			if _, err := scope.Narrow(query.DataDomainID); err != nil {
+				return query, err
+			}
 		}
 		query.DataDomainIDs = []uint64{*query.DataDomainID}
 	} else if scope.IsNone() {

@@ -806,6 +806,25 @@ func TestAlumniServiceListHonorsRequestedDataDomain(t *testing.T) {
 	}
 }
 
+func TestAlumniServiceScopeListQueryPreservesSuperAdminExplicitZero(t *testing.T) {
+	svc := NewAlumniService(&fakeAlumniStore{}, nil)
+	zero := uint64(0)
+	query := do.AlumniListQuery{DataDomainID: &zero}
+
+	scoped, err := svc.scopeListQuery(query, common.AccessContext{Role: common.RoleSuperAdmin})
+	if err != nil {
+		t.Fatalf("super admin explicit zero should reach repository, got %v", err)
+	}
+	if scoped.DataDomainID == nil || *scoped.DataDomainID != 0 || len(scoped.DataDomainIDs) != 0 {
+		t.Fatalf("explicit zero filter was changed: %+v", scoped)
+	}
+
+	_, err = svc.scopeListQuery(query, common.AccessContext{Role: common.RoleAdmin, DomainIDs: []uint64{2}})
+	if !errors.Is(err, common.ErrPermissionDenied) {
+		t.Fatalf("restricted admin explicit zero should be denied, got %v", err)
+	}
+}
+
 func TestAlumniServiceListRejectsAdminWithoutDataDomain(t *testing.T) {
 	svc := NewAlumniService(&fakeAlumniStore{}, nil)
 	if _, err := svc.List(context.Background(), dto.AlumniListRequest{}, common.AccessContext{Role: common.RoleAdmin}); err != common.ErrPermissionDenied {
