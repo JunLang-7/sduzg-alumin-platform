@@ -916,51 +916,104 @@ func TestAlumniServiceDetailUpdateAndDeletePassDomainScope(t *testing.T) {
 
 func TestAlumniServiceCreateEnforcesOperatorDomainAndSensitiveWritePermission(t *testing.T) {
 	allowedDomainID := uint64(2)
-	forbiddenDomainID := uint64(1)
+	otherDomainID := uint64(1)
 	workUnit := "山东大学"
-	store := &fakeAlumniStore{}
+
+	create := func(t *testing.T, access common.AccessContext, domainID uint64) (*fakeAlumniStore, error) {
+		t.Helper()
+		store := &fakeAlumniStore{}
+		svc := NewAlumniService(store, nil)
+		_, err := svc.Create(context.Background(), access, dto.AdminAlumniCreateRequest{
+			Name: "张三",
+			Enrollments: []dto.AlumniEnrollmentPayload{{
+				DataDomainID: domainID, TrainingLevel: common.TrainingLevelMaster, Grade: "2020级",
+			}},
+		})
+		return store, err
+	}
+
+	t.Run("single domain rejects explicit cross-domain", func(t *testing.T) {
+		store, err := create(t, common.AccessContext{UserID: 7, Role: common.RoleAdmin, DomainIDs: []uint64{allowedDomainID}}, otherDomainID)
+		if err != common.ErrPermissionDenied {
+			t.Fatalf("expected cross-domain create rejection, got %v", err)
+		}
+		if len(store.createInput.Enrollments) != 0 {
+			t.Fatalf("rejected create must not write, got %+v", store.createInput)
+		}
+	})
+
+	t.Run("single domain auto assigns when omitted", func(t *testing.T) {
+		store, err := create(t, common.AccessContext{UserID: 7, Role: common.RoleAdmin, DomainIDs: []uint64{allowedDomainID}}, 0)
+		if err != nil {
+			t.Fatalf("expected auto-assigned create success, got %v", err)
+		}
+		if got := store.createInput.Enrollments[0].DataDomainID; got != allowedDomainID {
+			t.Fatalf("expected auto domain %d, got %d", allowedDomainID, got)
+		}
+	})
+
+	t.Run("multi domain requires explicit domain", func(t *testing.T) {
+		_, err := create(t, common.AccessContext{UserID: 8, Role: common.RoleAdmin, DomainIDs: []uint64{1, 2}}, 0)
+		if err != common.ErrInvalidDataDomain {
+			t.Fatalf("expected explicit domain requirement, got %v", err)
+		}
+	})
+
+	t.Run("super admin requires explicit domain", func(t *testing.T) {
+		_, err := create(t, common.AccessContext{UserID: 9, Role: common.RoleSuperAdmin}, 0)
+		if err != common.ErrInvalidDataDomain {
+			t.Fatalf("expected explicit domain requirement, got %v", err)
+		}
+	})
+
+	t.Run("multi domain accepts allowed explicit domain", func(t *testing.T) {
+		store, err := create(t, common.AccessContext{UserID: 8, Role: common.RoleAdmin, DomainIDs: []uint64{1, 2}}, otherDomainID)
+		if err != nil {
+			t.Fatalf("expected multi-domain create success, got %v", err)
+		}
+		if got := store.createInput.Enrollments[0].DataDomainID; got != otherDomainID {
+			t.Fatalf("expected selected domain %d, got %d", otherDomainID, got)
+		}
+	})
+
+	t.Run("sensitive write still requires permission", func(t *testing.T) {
+		store := &fakeAlumniStore{}
+		svc := NewAlumniService(store, nil)
+		_, err := svc.Create(context.Background(), common.AccessContext{
+			UserID: 8, Role: common.RoleAdmin, DomainIDs: []uint64{allowedDomainID},
+		}, dto.AdminAlumniCreateRequest{
+			Name: "李四", WorkUnit: &workUnit,
+			Enrollments: []dto.AlumniEnrollmentPayload{{
+				DataDomainID: allowedDomainID, TrainingLevel: common.TrainingLevelMaster, Grade: "2020级",
+			}},
+		})
+		if err != common.ErrPermissionDenied {
+			t.Fatalf("expected sensitive write to be rejected, got %v", err)
+		}
+	})
+}
+
+func TestAlumniServiceUpdateRejectsSingleDomainCrossDomainCorrection(t *testing.T) {
+	store := &fakeAlumniStore{
+		detail: &model.AlumniProfile{ID: 9, Name: "张三", Status: common.AlumniStatusActive, Version: 1},
+		detailEnrollments: []*model.AlumniEnrollment{{
+			ID: 11, AlumniID: 9, DataDomainID: 2, TrainingLevel: common.TrainingLevelMaster,
+			Grade: "2020级", Status: common.AlumniStatusActive, Version: 1,
+		}},
+	}
 	svc := NewAlumniService(store, nil)
 
-	_, err := svc.Create(context.Background(), common.AccessContext{
-		UserID: 7, Role: common.RoleAdmin, DomainIDs: []uint64{allowedDomainID},
-	}, dto.AdminAlumniCreateRequest{
-		Name: "张三",
+	_, err := svc.Update(context.Background(), common.AccessContext{
+		UserID: 7, Role: common.RoleAdmin, DomainIDs: []uint64{2},
+	}, 9, dto.AdminAlumniUpdateRequest{
+		Version: 1, Name: "张三",
 		Enrollments: []dto.AlumniEnrollmentPayload{{
-			DataDomainID: forbiddenDomainID, TrainingLevel: common.TrainingLevelMaster, Grade: "2020级",
-		}},
-	})
-	if err != nil {
-		t.Fatalf("expected single-domain create success, got %v", err)
-	}
-	if got := store.createInput.Enrollments[0].DataDomainID; got != allowedDomainID {
-		t.Fatalf("expected forced domain %d, got %d", allowedDomainID, got)
-	}
-
-	_, err = svc.Create(context.Background(), common.AccessContext{
-		UserID: 8, Role: common.RoleAdmin, DomainIDs: []uint64{1, 2},
-	}, dto.AdminAlumniCreateRequest{
-		Name: "李四", WorkUnit: &workUnit,
-		Enrollments: []dto.AlumniEnrollmentPayload{{
-			DataDomainID: forbiddenDomainID, TrainingLevel: common.TrainingLevelMaster, Grade: "2020级",
+			ID: new(uint64(11)), Version: new(uint32(1)), DataDomainID: 1,
+			TrainingLevel: common.TrainingLevelMaster, Grade: "2020级",
 		}},
 	})
 	if err != common.ErrPermissionDenied {
-		t.Fatalf("expected sensitive write to be rejected, got %v", err)
-	}
-
-	_, err = svc.Create(context.Background(), common.AccessContext{
-		UserID: 8, Role: common.RoleAdmin, DomainIDs: []uint64{1, 2},
-	}, dto.AdminAlumniCreateRequest{
-		Name: "王五",
-		Enrollments: []dto.AlumniEnrollmentPayload{{
-			DataDomainID: forbiddenDomainID, TrainingLevel: common.TrainingLevelMaster, Grade: "2020级",
-		}},
-	})
-	if err != nil {
-		t.Fatalf("expected multi-domain create in allowed domain, got %v", err)
-	}
-	if got := store.createInput.Enrollments[0].DataDomainID; got != forbiddenDomainID {
-		t.Fatalf("expected selected allowed domain %d, got %d", forbiddenDomainID, got)
+		t.Fatalf("expected cross-domain correction rejection, got %v", err)
 	}
 }
 

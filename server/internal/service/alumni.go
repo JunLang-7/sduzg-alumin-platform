@@ -104,23 +104,24 @@ func validStoredTrainingLevel(level string) bool {
 }
 
 // assignEnrollmentDomain 在新增学籍时确定目标数据域。
-// 单域普通管理员自动落到唯一授权域；多域管理员与超级管理员必须显式提交可访问的数据域。
+// 显式提交的值优先；未提交时仅单域管理员自动落到唯一授权域。
+// 越域直接拒绝，不再把单域管理员的提交值静默改写成唯一域。
 func assignEnrollmentDomain(item *do.AlumniEnrollmentInput, operator common.AccessContext) error {
-	if operator.IsSuperAdmin() {
-		if item.DataDomainID == 0 {
-			return common.ErrInvalidDataDomain
-		}
-		return nil
-	}
-	if operator.Role != common.RoleAdmin || len(operator.DomainIDs) == 0 {
+	if !operator.IsAdministrator() {
 		return common.ErrPermissionDenied
 	}
-	if len(operator.DomainIDs) == 1 {
-		// 单域管理员的表单只有一个可写数据域，提交值一律归一到唯一授权域。
-		item.DataDomainID = operator.DomainIDs[0]
-		return nil
+	scope := visibility.From(operator)
+	if scope.IsNone() {
+		return common.ErrPermissionDenied
 	}
-	if item.DataDomainID == 0 || !operator.CanAccessDomain(item.DataDomainID) {
+	if item.DataDomainID == 0 {
+		if kind, ids := scope.Filter(); kind == visibility.FilterSet && len(ids) == 1 {
+			item.DataDomainID = ids[0]
+			return nil
+		}
+		return common.ErrInvalidDataDomain
+	}
+	if !scope.Allows(item.DataDomainID) {
 		return common.ErrPermissionDenied
 	}
 	return nil
@@ -414,7 +415,7 @@ func (s *AlumniService) Update(ctx context.Context, operator common.AccessContex
 			// 培养类别更正：普通管理员必须同时拥有原域和目标域权限。
 			// 原域已由 accessible 保证；隐藏学籍不会进入 accessible，
 			// 因此不能借“先看到隐藏学籍再转入本人域”绕过数据域边界。
-			if !operator.IsSuperAdmin() && !operator.CanAccessDomain(item.DataDomainID) {
+			if !visibility.From(operator).Allows(item.DataDomainID) {
 				return nil, common.ErrPermissionDenied
 			}
 		}
