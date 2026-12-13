@@ -72,6 +72,8 @@ jobs:
           persist-credentials: false
       - name: Test wiki synchronization without remote access
         run: bash .github/scripts/sync-wiki.test.sh
+      - name: Check documentation links
+        run: bash .github/scripts/check-doc-links.sh
 
   backend:
     name: Backend quality
