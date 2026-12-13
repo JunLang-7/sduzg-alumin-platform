@@ -668,18 +668,21 @@ func (s *AlumniService) auditManagementScope(ctx context.Context, scope visibili
 	if err != nil {
 		return defaultAuditScope
 	}
-	namesByID := make(map[uint64]string, len(domains))
+	// Scope 只负责成员判断；名称按数据域配置的展示顺序拼接，避免同一组域
+	// 因 ID 顺序与展示顺序不同而存出两种文案，破坏历史筛选的精确匹配。
+	wanted := make(map[uint64]struct{}, len(domainIDs))
+	for _, id := range domainIDs {
+		wanted[id] = struct{}{}
+	}
+	names := make([]string, 0, len(domainIDs))
 	for _, domain := range domains {
 		if domain == nil {
 			continue
 		}
-		namesByID[domain.ID] = domain.Name
-	}
-	names := make([]string, 0, len(domainIDs))
-	for _, id := range domainIDs {
-		if name := namesByID[id]; name != "" {
-			names = append(names, name)
+		if _, ok := wanted[domain.ID]; !ok || domain.Name == "" {
+			continue
 		}
+		names = append(names, domain.Name)
 	}
 	if len(names) == 0 {
 		return defaultAuditScope

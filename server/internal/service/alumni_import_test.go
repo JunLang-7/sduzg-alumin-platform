@@ -344,6 +344,23 @@ func TestAuditManagementScopeRendersScope(t *testing.T) {
 	}
 }
 
+func TestAuditManagementScopeFollowsDataDomainDisplayOrder(t *testing.T) {
+	// 数据域的配置展示顺序与 ID 顺序相反：ID 1/2/3 展示为 学术、MPA、本科。
+	reversed := &fakeImportDataDomainStore{domains: []*model.DataDomain{
+		{ID: 3, Code: common.DataDomainAcademicGraduate, Name: "学术学位研究生", Status: common.DataDomainStatusActive},
+		{ID: 2, Code: common.DataDomainMPA, Name: "MPA专业学位研究生", Status: common.DataDomainStatusActive},
+		{ID: 1, Code: common.DataDomainUndergraduate, Name: "本科生", Status: common.DataDomainStatusActive},
+	}}
+	svc := NewAlumniService(&fakeAlumniStore{}, nil, reversed)
+
+	if got, want := svc.auditManagementScope(context.Background(), visibility.Of([]uint64{1, 2})), "MPA专业学位研究生、本科生"; got != want {
+		t.Fatalf("management scope = %q, want display order %q", got, want)
+	}
+	if got, want := svc.auditManagementScope(context.Background(), visibility.Of([]uint64{1, 2, 3})), "学术学位研究生、MPA专业学位研究生、本科生"; got != want {
+		t.Fatalf("management scope = %q, want display order %q", got, want)
+	}
+}
+
 func TestImportAuditManagementScopeUsesImportedDomains(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
