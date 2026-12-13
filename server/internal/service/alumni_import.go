@@ -60,12 +60,6 @@ func (s *AlumniService) Import(ctx context.Context, operator common.AccessContex
 		return nil, err
 	}
 	targetProfile := do.AlumniEnrollmentInput{DataDomainID: targetDomainID}
-	// 审计明细的管理范围与请求使用同一个 Scope：明确目标数据域时只记该域，
-	// 逐行选择数据域时记录管理员的完整授权范围。
-	auditScope := scope
-	if targetDomainID != 0 {
-		auditScope = visibility.Of([]uint64{targetDomainID})
-	}
 
 	data, err := io.ReadAll(file)
 	if err != nil {
@@ -276,7 +270,7 @@ func (s *AlumniService) Import(ctx context.Context, operator common.AccessContex
 	for _, input := range inputs {
 		result.Success += len(input.Enrollments)
 	}
-	auditMetadata := s.importAuditMetadata(ctx, auditScope, inputs, result)
+	auditMetadata := s.importAuditMetadata(ctx, inputs, result)
 	if len(inputs) == 0 {
 		// 所有行均被跳过时没有档案写入，审计失败只记录告警并返回逐行结果。
 		if s.opLogger != nil {
@@ -568,7 +562,7 @@ type importAuditDetail struct {
 	BatchHiddenSensitiveCount   int                `json:"batch_hidden_sensitive_count,omitempty"`
 }
 
-func (s *AlumniService) importAuditMetadata(ctx context.Context, scope visibility.Scope, inputs []do.AlumniCreateInput, result *dto.AlumniImportResult) importAuditDetail {
+func (s *AlumniService) importAuditMetadata(ctx context.Context, inputs []do.AlumniCreateInput, result *dto.AlumniImportResult) importAuditDetail {
 	domainSet := make(map[uint64]struct{})
 	sensitiveFieldsIncluded := false
 	for _, input := range inputs {
@@ -585,6 +579,8 @@ func (s *AlumniService) importAuditMetadata(ctx context.Context, scope visibilit
 	}
 	sort.Slice(domainIDs, func(i, j int) bool { return domainIDs[i] < domainIDs[j] })
 
+	// 管理范围名称按本次实际导入的学籍数据域生成，保持历史文案一致；
+	// 授权校验仍由调用方基于请求 Scope 完成。
 	return importAuditDetail{
 		SchemaVersion:             1,
 		DataDomainIDs:             domainIDs,
@@ -594,7 +590,7 @@ func (s *AlumniService) importAuditMetadata(ctx context.Context, scope visibilit
 		SensitiveFieldsIncluded:   sensitiveFieldsIncluded,
 		TargetName:                "校友档案批量导入",
 		TargetMeta:                fmt.Sprintf("%d 条校友档案", result.Success),
-		ManagementScope:           s.auditManagementScope(ctx, scope),
+		ManagementScope:           s.auditManagementScope(ctx, visibility.Of(domainIDs)),
 		Source:                    "admin_import",
 		Reason:                    "导入校友档案",
 		Status:                    "applied",

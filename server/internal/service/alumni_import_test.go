@@ -344,31 +344,67 @@ func TestAuditManagementScopeRendersScope(t *testing.T) {
 	}
 }
 
-func TestImportAuditUsesRequestScopeForManagementScope(t *testing.T) {
-	reader, err := buildXLSXReader(legacyAlumniColumnHeaders, [][]string{{"张三", "2020级"}})
-	if err != nil {
-		t.Fatalf("build xlsx: %v", err)
-	}
-	store := &fakeAlumniStore{}
-	svc := NewAlumniService(store, nil, testDataDomainStore())
-	targetDomainID := uint64(2)
-	if _, err := svc.Import(context.Background(), common.AccessContext{
-		UserID: 7, Role: common.RoleAdmin, DomainIDs: []uint64{1, 2},
-	}, &targetDomainID, reader); err != nil {
-		t.Fatalf("Import() error = %v", err)
-	}
-	if store.batchAudit == nil || store.batchAudit.Detail == nil {
-		t.Fatalf("expected import audit log, got %+v", store.batchAudit)
-	}
-	var detail importAuditDetail
-	if err := json.Unmarshal([]byte(*store.batchAudit.Detail), &detail); err != nil {
-		t.Fatalf("parse import audit detail: %v", err)
-	}
-	if detail.ManagementScope != "MPA专业学位研究生" {
-		t.Fatalf("import management scope = %q, want the target domain from scope", detail.ManagementScope)
-	}
-	if len(detail.DataDomainIDs) != 1 || detail.DataDomainIDs[0] != targetDomainID {
-		t.Fatalf("import audit data domain ids changed: %+v", detail.DataDomainIDs)
+func TestImportAuditManagementScopeUsesImportedDomains(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		access  common.AccessContext
+		target  *uint64
+		headers []string
+		rows    [][]string
+		want    string
+	}{
+		{
+			name: "per-row domains for multi-domain admin",
+			// 授权域包含学术学位研究生，但本次只导入本科与 MPA，文案不得出现未导入的域。
+			access:  common.AccessContext{UserID: 7, Role: common.RoleAdmin, DomainIDs: []uint64{1, 2, 3}},
+			headers: alumniImportColumnHeaders,
+			rows: [][]string{
+				currentRow("本科生校友", "本科", "2020级", common.DataDomainUndergraduate),
+				currentRow("MPA校友", "硕士", "2021级", common.DataDomainMPA),
+			},
+			want: "本科生、MPA专业学位研究生",
+		},
+		{
+			name:    "explicit target domain for super admin",
+			access:  common.AccessContext{UserID: 7, Role: common.RoleSuperAdmin},
+			target:  new(uint64(2)),
+			headers: legacyAlumniColumnHeaders,
+			rows:    [][]string{{"张三", "2020级"}},
+			want:    "MPA专业学位研究生",
+		},
+		{
+			name:    "single domain admin without target",
+			access:  common.AccessContext{UserID: 7, Role: common.RoleAdmin, DomainIDs: []uint64{2}},
+			headers: legacyAlumniColumnHeaders,
+			rows:    [][]string{{"李四", "2020级"}},
+			want:    "MPA专业学位研究生",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reader, err := buildXLSXReader(tc.headers, tc.rows)
+			if err != nil {
+				t.Fatalf("build xlsx: %v", err)
+			}
+			store := &fakeAlumniStore{}
+			svc := NewAlumniService(store, nil, testDataDomainStore())
+			result, err := svc.Import(context.Background(), tc.access, tc.target, reader)
+			if err != nil {
+				t.Fatalf("Import() error = %v", err)
+			}
+			if result.Success != len(tc.rows) || store.batchAudit == nil || store.batchAudit.Detail == nil {
+				t.Fatalf("expected import audit log for every row, result=%+v log=%+v", result, store.batchAudit)
+			}
+			var detail importAuditDetail
+			if err := json.Unmarshal([]byte(*store.batchAudit.Detail), &detail); err != nil {
+				t.Fatalf("parse import audit detail: %v", err)
+			}
+			if detail.ManagementScope != tc.want {
+				t.Fatalf("import management scope = %q, want %q", detail.ManagementScope, tc.want)
+			}
+			if len(detail.DataDomainIDs) == 0 {
+				t.Fatalf("import audit lost its data domain ids: %+v", detail)
+			}
+		})
 	}
 }
 
