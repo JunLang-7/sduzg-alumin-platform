@@ -13,6 +13,7 @@ import (
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/model"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/repository"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/storage"
+	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/visibility"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 )
@@ -218,11 +219,10 @@ func (s *AlumniFileService) ListFiles(ctx context.Context, operator common.Acces
 	if !operator.HasPermission(common.PermissionAlumniFilesManage) {
 		return nil, common.ErrPermissionDenied
 	}
-	domainIDs, restricted := scopedDataDomainIDs(operator)
-	if restricted && len(domainIDs) == 0 {
-		return nil, common.ErrPermissionDenied
+	if visibility.From(operator).IsNone() {
+		return nil, common.ErrAlumniNotFound
 	}
-	record, err := s.alumni.GetDetail(ctx, alumniID, domainIDs)
+	record, err := s.alumni.GetDetail(ctx, alumniID, operator.DomainIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -326,11 +326,10 @@ func (s *AlumniFileService) getAccessibleEnrollment(ctx context.Context, operato
 	if !operator.HasPermission(common.PermissionAlumniFilesManage) {
 		return nil, common.ErrPermissionDenied
 	}
-	domainIDs, restricted := scopedDataDomainIDs(operator)
-	if restricted && len(domainIDs) == 0 {
-		return nil, common.ErrPermissionDenied
+	if visibility.From(operator).IsNone() {
+		return nil, common.ErrEnrollmentNotFound
 	}
-	return s.alumni.GetEnrollment(ctx, alumniID, enrollmentID, domainIDs)
+	return s.alumni.GetEnrollment(ctx, alumniID, enrollmentID, operator.DomainIDs)
 }
 
 // RemoveObjects 在保存事务提交后清理被移除文件的 MinIO 对象（best-effort）。

@@ -13,6 +13,7 @@ import (
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/logger"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/model"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/repository"
+	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/visibility"
 	"go.uber.org/zap"
 )
 
@@ -84,13 +85,6 @@ func (s *AlumniService) WithAuditUserStore(users repository.UserStore) *AlumniSe
 	return s
 }
 
-func scopedDataDomainIDs(access common.AccessContext) ([]uint64, bool) {
-	if access.Role == common.RoleAdmin {
-		return access.DomainIDs, true
-	}
-	return nil, false
-}
-
 func personalContainsSensitiveFields(profile do.AlumniPersonalInput) bool {
 	return profile.WorkUnit != nil || profile.Position != nil || profile.MailingAddress != nil ||
 		profile.Mobile != nil || profile.Email != nil
@@ -133,17 +127,21 @@ func assignEnrollmentDomain(item *do.AlumniEnrollmentInput, operator common.Acce
 }
 
 // scopeListQuery 把调用者可访问的数据域写入查询条件。
+// 阶段 1 仓储仍接收数据域切片，但判断统一来自 visibility.Scope。
 func (s *AlumniService) scopeListQuery(query do.AlumniListQuery, viewer common.AccessContext) (do.AlumniListQuery, error) {
+	scope := visibility.From(viewer)
 	if query.DataDomainID != nil {
-		if !viewer.IsSuperAdmin() && !viewer.CanAccessDomain(*query.DataDomainID) {
-			return query, common.ErrPermissionDenied
+		// 超级管理员沿用旧筛选行为，显式 0 也交给仓储按原值查询。
+		if !viewer.IsSuperAdmin() {
+			if _, err := scope.Narrow(query.DataDomainID); err != nil {
+				return query, err
+			}
 		}
 		query.DataDomainIDs = []uint64{*query.DataDomainID}
-	} else if domainIDs, restricted := scopedDataDomainIDs(viewer); restricted {
-		if len(domainIDs) == 0 {
-			return query, common.ErrPermissionDenied
-		}
-		query.DataDomainIDs = append([]uint64(nil), domainIDs...)
+	} else if scope.IsNone() {
+		return query, common.ErrPermissionDenied
+	} else {
+		query.DataDomainIDs = append([]uint64(nil), viewer.DomainIDs...)
 	}
 	return query.Normalize(), nil
 }
@@ -184,7 +182,7 @@ func (s *AlumniService) List(ctx context.Context, req dto.AlumniListRequest, vie
 			return empty, err
 		}
 		mapped := mapAlumniListItems(records, domainNames)
-		s.maskListItems(mapped, viewer)
+		visibility.NewRedactor(viewer).MaskList(mapped)
 		return common.NewPager(mapped, query.Page, total), nil
 	}
 
@@ -199,21 +197,8 @@ func (s *AlumniService) List(ctx context.Context, req dto.AlumniListRequest, vie
 	}
 
 	mapped := mapAlumniListItems(records, domainNames)
-	s.maskListItems(mapped, viewer)
+	visibility.NewRedactor(viewer).MaskList(mapped)
 	return common.NewPager(mapped, query.Page, total), nil
-}
-
-// maskListItems 默认屏蔽列表中的敏感字段，仅当授权上下文包含敏感字段查看权限时才放行。
-func (s *AlumniService) maskListItems(items []dto.AlumniListItem, viewer common.AccessContext) {
-	if viewer.HasPermission(common.PermissionAlumniSensitiveRead) {
-		return
-	}
-	for i := range items {
-		items[i].Mobile = nil
-		items[i].Email = nil
-		items[i].WorkUnit = nil
-		items[i].Position = nil
-	}
 }
 
 // GetByID 根据 ID 获取校友详情，并根据请求授权上下文裁剪字段和学籍。
@@ -223,11 +208,10 @@ func (s *AlumniService) GetByID(ctx context.Context, id uint64, viewer common.Ac
 		return nil, common.ErrDatabaseUnavailable
 	}
 
-	domainIDs, restricted := scopedDataDomainIDs(viewer)
-	if restricted && len(domainIDs) == 0 {
+	if visibility.From(viewer).IsNone() {
 		return nil, common.ErrAlumniNotFound
 	}
-	record, err := s.alumni.GetDetail(ctx, id, domainIDs)
+	record, err := s.alumni.GetDetail(ctx, id, viewer.DomainIDs)
 	if errors.Is(err, common.ErrDatabaseUnavailable) {
 		logger.Error("database is unavailable", zap.Uint64("alumni_id", id), zap.Error(err))
 		return nil, common.ErrDatabaseUnavailable
@@ -246,26 +230,8 @@ func (s *AlumniService) GetByID(ctx context.Context, id uint64, viewer common.Ac
 		return nil, err
 	}
 	detail := mapAlumniDetail(record, domainNames, viewer)
-	s.maskSensitiveFields(detail, id, viewer)
+	visibility.NewRedactor(viewer).MaskDetail(detail, id)
 	return detail, nil
-}
-
-// maskSensitiveFields 默认屏蔽详情中的敏感字段，仅当授权上下文确认查看者为管理员或本人时才放行。
-func (s *AlumniService) maskSensitiveFields(detail *dto.AlumniDetail, alumniID uint64, viewer common.AccessContext) {
-	if detail == nil {
-		return
-	}
-	if viewer.HasPermission(common.PermissionAlumniSensitiveRead) {
-		return
-	}
-	if viewer.AlumniID != nil && *viewer.AlumniID == alumniID {
-		return
-	}
-	detail.Mobile = nil
-	detail.Email = nil
-	detail.WorkUnit = nil
-	detail.Position = nil
-	detail.MailingAddress = nil
 }
 
 // Create 由管理员新增校友档案，同时创建个人信息和至少一段初始学籍。
@@ -371,10 +337,10 @@ func (s *AlumniService) Update(ctx context.Context, operator common.AccessContex
 		}
 	}
 
-	domainIDs, restricted := scopedDataDomainIDs(operator)
-	if restricted && len(domainIDs) == 0 {
+	if visibility.From(operator).IsNone() {
 		return nil, common.ErrAlumniNotFound
 	}
+	domainIDs := operator.DomainIDs
 
 	before, err := s.alumni.GetDetail(ctx, id, domainIDs)
 	if errors.Is(err, common.ErrAlumniNotFound) {
@@ -497,7 +463,7 @@ func (s *AlumniService) Update(ctx context.Context, operator common.AccessContex
 		return nil, nil
 	}
 	detail := mapAlumniDetail(result.Record, domainNames, operator)
-	s.maskSensitiveFields(detail, id, operator)
+	visibility.NewRedactor(operator).MaskDetail(detail, id)
 	return detail, nil
 }
 
@@ -584,10 +550,10 @@ func (s *AlumniService) Delete(ctx context.Context, operator common.AccessContex
 		return common.ErrPermissionDenied
 	}
 
-	domainIDs, restricted := scopedDataDomainIDs(operator)
-	if restricted && len(domainIDs) == 0 {
+	if visibility.From(operator).IsNone() {
 		return common.ErrAlumniNotFound
 	}
+	domainIDs := operator.DomainIDs
 	var before *do.AlumniRecord
 	if s.auditWriter != nil && s.users != nil {
 		before, _ = s.alumni.GetDetail(ctx, id, domainIDs)

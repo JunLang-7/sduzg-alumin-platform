@@ -229,7 +229,7 @@ func (h *AlumniFileHandler) DownloadURL(c *gin.Context) {
 
 	result, err := h.fileService.GenerateDownloadURL(c.Request.Context(), *access, alumniID, enrollmentID, fileID)
 	if err != nil {
-		if errors.Is(err, common.ErrFileNotFound) || errors.Is(err, common.ErrAlumniNotFound) {
+		if errors.Is(err, common.ErrFileNotFound) || errors.Is(err, common.ErrAlumniNotFound) || errors.Is(err, common.ErrEnrollmentNotFound) {
 			response.Fail(c, http.StatusNotFound, response.CodeFileNotFound, "文件不存在")
 			return
 		}
