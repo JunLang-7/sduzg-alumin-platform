@@ -1,6 +1,6 @@
 module github.com/JunLang-7/sduzg-alumin-platform/server
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/gin-contrib/cors v1.7.11
@@ -94,7 +94,7 @@ require (
 	golang.org/x/arch v0.29.0 // indirect
 	golang.org/x/exp v0.0.0-20240112132812-db7319d0e0e3 // indirect
 	golang.org/x/mod v0.42.0 // indirect
-	golang.org/x/net v0.63.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
