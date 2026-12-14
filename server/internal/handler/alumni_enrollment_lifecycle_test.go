@@ -50,9 +50,13 @@ func withAdminAccess(operator common.AccessContext, handler gin.HandlerFunc) gin
 
 func callUpdate(t *testing.T, store *lifecycleStore, body map[string]any) *httptest.ResponseRecorder {
 	t.Helper()
+	return callUpdateAs(t, store, common.AccessContext{UserID: 7, Role: common.RoleSuperAdmin}, body)
+}
+
+func callUpdateAs(t *testing.T, store *lifecycleStore, operator common.AccessContext, body map[string]any) *httptest.ResponseRecorder {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 	h := NewAlumniHandler(service.NewAlumniService(store, nil, stubLifecycleDomains{}))
-	operator := common.AccessContext{UserID: 7, Role: common.RoleSuperAdmin}
 	engine := gin.New()
 	engine.PUT("/admin/alumni/:id", withAdminAccess(operator, h.Update))
 
@@ -221,7 +225,9 @@ func TestUpdateHandlerReturnsNullDataWhenAlumniLeavesScope(t *testing.T) {
 			Enrollments: []*model.AlumniEnrollment{},
 		},
 	}}
-	rec := callUpdate(t, store, map[string]any{
+	// 只有受限视野的操作者才可能因保存而失去全部可见学籍：超级管理员持有
+	// 全量视野，删除唯一一段会被最后一段规则拒绝，无法覆盖 null data 分支。
+	rec := callUpdateAs(t, store, common.AccessContext{UserID: 7, Role: common.RoleAdmin, DomainIDs: []uint64{2}}, map[string]any{
 		"version": 3,
 		"name":    "李四",
 		"enrollments": []map[string]any{

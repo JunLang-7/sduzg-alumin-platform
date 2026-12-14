@@ -263,9 +263,12 @@ func TestAlumniServiceHiddenAfterSaveReturnsSuccessWithoutDetail(t *testing.T) {
 func TestAlumniServiceDeleteEnrollmentWritesScopedAudit(t *testing.T) {
 	profile := lifecycleProfile()
 	enrollment := lifecycleEnrollment(11, 2, common.TrainingLevelMaster, "2020级")
+	// 超级管理员持有全量视野，删除唯一一段会被最后一段规则拦下；
+	// 这里保留另一段有效学籍，使测试专注于写入带数据域范围的删除审计。
+	kept := lifecycleEnrollment(12, 3, common.TrainingLevelDoctor, "2021级")
 	store := &fakeAlumniStore{
 		detail:            profile,
-		detailEnrollments: []*model.AlumniEnrollment{enrollment},
+		detailEnrollments: []*model.AlumniEnrollment{enrollment, kept},
 		saveResult: &do.AlumniSaveResult{
 			Visible: true,
 			Record:  &do.AlumniRecord{Profile: profile, Enrollments: []*model.AlumniEnrollment{}},

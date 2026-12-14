@@ -110,7 +110,12 @@ func assignEnrollmentDomain(item *do.AlumniEnrollmentInput, operator common.Acce
 	if !operator.IsAdministrator() {
 		return common.ErrPermissionDenied
 	}
-	scope := visibility.From(operator)
+	return assignEnrollmentDomainInScope(item, visibility.From(operator))
+}
+
+// assignEnrollmentDomainInScope 按可见范围确定新增学籍的目标数据域，
+// 供新增保存与学籍规则模块共用，避免两处写目标语义分叉。
+func assignEnrollmentDomainInScope(item *do.AlumniEnrollmentInput, scope visibility.Scope) error {
 	if scope.IsNone() {
 		return common.ErrPermissionDenied
 	}
@@ -357,72 +362,19 @@ func (s *AlumniService) Update(ctx context.Context, operator common.AccessContex
 		accessible[enrollment.ID] = enrollment
 	}
 
-	seen := make(map[uint64]struct{}, len(input.Enrollments))
-	for i := range input.Enrollments {
-		item := &input.Enrollments[i]
-		if item.ID != 0 {
-			if _, ok := seen[item.ID]; ok {
-				return nil, common.ErrInvalidRequest
-			}
-			seen[item.ID] = struct{}{}
-		}
-
-		if item.Deleted {
-			// 删除已保存学籍必须显式标记，并携带已加载的版本用于并发冲突检查。
-			if item.ID == 0 || item.Version == 0 {
-				return nil, common.ErrInvalidRequest
-			}
-			if accessible[item.ID] == nil {
-				return nil, common.ErrEnrollmentNotFound
-			}
-			if len(item.ActivateFileIDs) > 0 || len(item.RemoveFileIDs) > 0 {
-				// 删除学籍时不再处理文件变更，避免误删附件或激活草稿。
-				return nil, common.ErrInvalidRequest
-			}
-			continue
-		}
-
-		if item.Grade == "" {
-			return nil, common.ErrInvalidRequest
-		}
-		if item.ID == 0 {
-			if len(item.ActivateFileIDs) > 0 || len(item.RemoveFileIDs) > 0 {
-				// 新增学籍尚未落库，不能提前绑定文件草稿。
-				return nil, common.ErrInvalidRequest
-			}
-			if !validExplicitTrainingLevel(item.TrainingLevel) {
-				return nil, common.ErrInvalidTrainingLevel
-			}
-			if err := assignEnrollmentDomain(item, operator); err != nil {
-				return nil, err
-			}
-			continue
-		}
-		existing := accessible[item.ID]
-		if existing == nil {
-			return nil, common.ErrEnrollmentNotFound
-		}
-		if !validStoredTrainingLevel(item.TrainingLevel) {
-			return nil, common.ErrInvalidTrainingLevel
-		}
-		if item.Version == 0 {
-			return nil, common.ErrVersionConflict
-		}
-		if item.DataDomainID == 0 {
-			item.DataDomainID = existing.DataDomainID
-		}
-		if item.DataDomainID != existing.DataDomainID {
-			// 培养类别更正：普通管理员必须同时拥有原域和目标域权限。
-			// 原域已由 accessible 保证；隐藏学籍不会进入 accessible，
-			// 因此不能借“先看到隐藏学籍再转入本人域”绕过数据域边界。
-			if !visibility.From(operator).Allows(item.DataDomainID) {
-				return nil, common.ErrPermissionDenied
-			}
-		}
-	}
-	if err := s.validateEnrollmentCategories(ctx, input.Enrollments); err != nil {
+	// 学籍保存规则集中在 EnrollmentSet；仓储 Save 继续负责事务、行锁、
+	// 版本条件更新与按全部有效学籍统计的“最后一段”最终裁决。
+	categoryCodes, err := s.enrollmentCategoryCodes(ctx)
+	if err != nil {
 		return nil, err
 	}
+	enrollments, err := NewEnrollmentSet(before.Enrollments, scope).
+		WithCategoryCodes(categoryCodes).
+		Validate(input.Enrollments)
+	if err != nil {
+		return nil, err
+	}
+	input.Enrollments = enrollments
 
 	result, err := s.alumni.Save(ctx, id, input, operator.UserID, scope)
 	switch {
@@ -474,26 +426,20 @@ func (s *AlumniService) Update(ctx context.Context, operator common.AccessContex
 // 无法解析类别编码时（未注入数据域配置）跳过组合校验，避免历史档案在
 // 配置缺失时无法保存；生产环境始终注入数据域仓储，未知数据域由仓储拒绝。
 func (s *AlumniService) validateEnrollmentCategories(ctx context.Context, enrollments []do.AlumniEnrollmentInput) error {
-	if s.dataDomains == nil {
-		return nil
-	}
-	codes, err := s.dataDomainCodeMap(ctx)
+	codes, err := s.enrollmentCategoryCodes(ctx)
 	if err != nil {
 		return err
 	}
-	for _, item := range enrollments {
-		if item.Deleted {
-			continue
-		}
-		code := codes[item.DataDomainID]
-		if code == "" {
-			continue
-		}
-		if !common.TrainingLevelAllowsDataDomainCode(item.TrainingLevel, code) {
-			return common.ErrEnrollmentCategoryMismatch
-		}
+	return validateEnrollmentTrainingCategories(enrollments, codes)
+}
+
+// enrollmentCategoryCodes 读取层次与类别组合校验所需的数据域编码。
+// 未注入数据域仓储时返回 nil，由规则模块跳过组合校验。
+func (s *AlumniService) enrollmentCategoryCodes(ctx context.Context) (map[uint64]string, error) {
+	if s.dataDomains == nil {
+		return nil, nil
 	}
-	return nil
+	return s.dataDomainCodeMap(ctx)
 }
 
 func (s *AlumniService) writeUpdateAudits(
