@@ -61,6 +61,17 @@ function fileGroups(enrollmentId: number): AlumniEnrollmentFileGroup[] {
 interface SetupOptions {
   filesManageable?: boolean;
   update?: AlumniEditorApi['update'];
+  uploadFile?: AlumniEditorApi['uploadFile'];
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
 }
 
 function setup(options: SetupOptions = {}) {
@@ -74,7 +85,9 @@ function setup(options: SetupOptions = {}) {
     })),
     create: vi.fn(async () => profile(99, 109)),
     update: options.update ?? vi.fn(async () => profile(1, 11)),
-    uploadFile: vi.fn(async (_id, enrollmentId, fileType) => file(55, enrollmentId, fileType)),
+    uploadFile:
+      options.uploadFile ??
+      vi.fn(async (_id, enrollmentId, fileType) => file(55, enrollmentId, fileType)),
     deleteDraftFile: vi.fn(async () => undefined),
     downloadFile: vi.fn(async () => undefined),
   };
@@ -184,7 +197,7 @@ describe('校友编辑器', () => {
 
     expect(outcome).toBe('timeout');
     expect(deletedCalls(api)).toEqual([]);
-    expect(editor.getSnapshot()).toMatchObject({ modalOpen: true, saveUncertain: true });
+    expect(editor.getSnapshot()).toMatchObject({ modalOpen: true, needsVerification: true });
     expect(editor.getSnapshot().drafts[0].uploadedDraftIds).toEqual([55]);
 
     // 结果未知时关闭也不能删除，服务端可能已保存并激活附件。
@@ -226,6 +239,88 @@ describe('校友编辑器', () => {
     // 页面在冲突确认框点“重新加载”，编辑器重新打开即丢弃旧会话。
     await editor.open({ id: 1 });
     expect(deletedCalls(api)).toEqual([[1, 11, 55]]);
+  });
+
+  it('保存超时后拦截再次保存，重新加载核对后恢复', async () => {
+    const update = vi
+      .fn<AlumniEditorApi['update']>()
+      .mockRejectedValueOnce(new Error('timeout of 15000ms exceeded'))
+      .mockResolvedValue(profile(1, 11));
+    const { editor, notices } = setup({ update });
+    await editor.open({ id: 1 });
+
+    expect(await editor.save({ name: '校友1' })).toBe('timeout');
+    expect(editor.getSnapshot().needsVerification).toBe(true);
+
+    expect(await editor.save({ name: '校友1' })).toBe('needs-verification');
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(notices.some((item) => item.text.includes('重新加载核对后再保存'))).toBe(true);
+
+    await editor.open({ id: 1 });
+    expect(editor.getSnapshot().needsVerification).toBe(false);
+    expect(await editor.save({ name: '校友1' })).toBe('saved');
+    expect(update).toHaveBeenCalledTimes(2);
+  });
+
+  it('上传中关闭：迟到成功会删除孤立草稿且不更新状态', async () => {
+    const pending = deferred<AlumniFileItem>();
+    const uploadFile = vi.fn(() => pending.promise);
+    const { api, editor, notices } = setup({ uploadFile });
+    await editor.open({ id: 1 });
+
+    const uploading = editor.upload(
+      editor.getSnapshot().drafts[0],
+      'degree_archive',
+      new File(['x'], 'a.pdf'),
+    );
+    await editor.discard();
+    pending.resolve(file(55, 11));
+    await uploading;
+
+    expect(deletedCalls(api)).toEqual([[1, 11, 55]]);
+    expect(editor.getSnapshot()).toMatchObject({ modalOpen: false, uploadingKey: null });
+    expect(notices.some((item) => item.text.includes('已加入草稿'))).toBe(false);
+  });
+
+  it('上传中切换到 B：迟到成功不覆盖 B 的上传状态与草稿', async () => {
+    const first = deferred<AlumniFileItem>();
+    const second = deferred<AlumniFileItem>();
+    const uploadFile = vi
+      .fn<AlumniEditorApi['uploadFile']>()
+      .mockImplementationOnce(() => first.promise)
+      .mockImplementationOnce(() => second.promise);
+    const { api, editor, notices } = setup({ uploadFile });
+
+    await editor.open({ id: 1 });
+    const uploadingA = editor.upload(
+      editor.getSnapshot().drafts[0],
+      'degree_archive',
+      new File(['x'], 'a.pdf'),
+    );
+
+    await editor.open({ id: 2 });
+    const uploadingB = editor.upload(
+      editor.getSnapshot().drafts[0],
+      'academic_record',
+      new File(['y'], 'b.pdf'),
+    );
+    const uploadingBKey = editor.getSnapshot().uploadingKey;
+    expect(uploadingBKey).toBe('existing-12-academic_record');
+
+    first.resolve(file(55, 11));
+    await uploadingA;
+
+    expect(editor.getSnapshot().editing?.id).toBe(2);
+    expect(editor.getSnapshot().uploadingKey).toBe(uploadingBKey);
+    expect(editor.getSnapshot().drafts[0].files.map((item) => item.id)).not.toContain(55);
+    expect(notices.some((item) => item.text.includes('已加入草稿'))).toBe(false);
+    expect(deletedCalls(api)).toEqual([[1, 11, 55]]);
+
+    second.resolve(file(56, 12, 'academic_record'));
+    await uploadingB;
+
+    expect(editor.getSnapshot().drafts[0].files.map((item) => item.id)).toContain(56);
+    expect(editor.getSnapshot().uploadingKey).toBeNull();
   });
 
   it('校验失败不发起保存', async () => {

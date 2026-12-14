@@ -134,6 +134,13 @@ export function AlumniManagementPage() {
     personalForm.resetFields();
   }, [editorState.personalValues, personalForm]);
 
+  const handleReloadAfterTimeout = () => {
+    const editing = editor.getSnapshot().editing;
+    if (editing) {
+      void editor.open({ id: editing.id });
+    }
+  };
+
   const handleSave = async () => {
     let values: AlumniPersonalValues;
     try {
@@ -741,11 +748,33 @@ export function AlumniManagementPage() {
         okText="保存全部修改"
         cancelText="取消"
         confirmLoading={editorState.saving}
+        okButtonProps={{ disabled: editorState.needsVerification }}
         width={980}
         destroyOnClose
         maskClosable={false}
       >
         <Spin spinning={editorState.loading}>
+          {editorState.needsVerification ? (
+            <Alert
+              type="warning"
+              showIcon
+              message="上次保存结果未确认"
+              description={
+                editorState.editing
+                  ? '保存请求超时，服务端可能已经提交。请重新加载核对后再保存，避免重复提交。'
+                  : '保存请求超时，服务端可能已经建档。请先关闭并到列表核对，确认不存在后再重新新增。'
+              }
+              action={
+                editorState.editing ? (
+                  <Button size="small" onClick={handleReloadAfterTimeout}>
+                    重新加载
+                  </Button>
+                ) : null
+              }
+              style={{ marginBottom: 12 }}
+              data-testid="alumni-save-uncertain"
+            />
+          ) : null}
           {Object.keys(editorState.fieldErrors).length > 0 && (
             <Alert
               type="error"

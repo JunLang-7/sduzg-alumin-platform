@@ -74,7 +74,10 @@ export type EditorNoticeType = 'success' | 'error' | 'info';
 export type EditorNotice = (type: EditorNoticeType, text: string) => void;
 
 /** 保存结果：超时与失败必须分开，超时后服务端可能已经保存。 */
-export type SaveOutcome = 'saved' | 'timeout' | 'conflict' | 'failed' | 'invalid';
+export type SaveOutcome =
+  'saved' | 'timeout' | 'conflict' | 'failed' | 'invalid' | 'needs-verification';
+
+type SaveFailure = Exclude<SaveOutcome, 'saved' | 'invalid' | 'needs-verification'>;
 
 export type EditorTab = 'personal' | 'records';
 
@@ -88,8 +91,8 @@ export interface AlumniEditorState {
   activeTab: EditorTab;
   uploadingKey: string | null;
   personalValues: AlumniPersonalValues | null;
-  /** 保存超时后结果未知：本次会话的草稿和附件都不能再当作未确认草稿清理。 */
-  saveUncertain: boolean;
+  /** 保存超时后结果未知：需要先核对服务端是否已保存，且不能清理本次会话的附件。 */
+  needsVerification: boolean;
 }
 
 export interface AlumniEditorOptions {
@@ -286,7 +289,7 @@ export function collectUnconfirmedDraftFiles(drafts: DraftEnrollment[]): Unconfi
   );
 }
 
-export function classifySaveError(error: unknown): Exclude<SaveOutcome, 'saved' | 'invalid'> {
+export function classifySaveError(error: unknown): SaveFailure {
   const err = error as Error & { status?: number };
   const message = err?.message ?? '';
   // 请求超时说明服务端可能已经提交：既不提示失败，也不清理本次会话的附件。
@@ -316,7 +319,7 @@ function initialState(): AlumniEditorState {
     activeTab: 'personal',
     uploadingKey: null,
     personalValues: null,
-    saveUncertain: false,
+    needsVerification: false,
   };
 }
 
@@ -329,6 +332,8 @@ export class AlumniEditorController {
   private listeners = new Set<() => void>();
   /** 编辑器内的请求统一编号：关闭、切换记录后旧响应直接丢弃。 */
   private requestSeq = 0;
+  /** 编辑会话编号：上传等副作用绑定到具体会话，迟到结果不得影响新会话。 */
+  private sessionToken = 0;
 
   private readonly api: AlumniEditorApi;
   private readonly getContext: () => AlumniEditorContext;
@@ -365,6 +370,16 @@ export class AlumniEditorController {
     return seq === this.requestSeq;
   }
 
+  private invalidateSession(): number {
+    this.sessionToken += 1;
+    this.requestSeq += 1;
+    return this.sessionToken;
+  }
+
+  private isSessionCurrent(token: number): boolean {
+    return token === this.sessionToken;
+  }
+
   private async cleanupUnconfirmedDrafts(
     alumniId: number | undefined,
     drafts: DraftEnrollment[],
@@ -386,10 +401,10 @@ export class AlumniEditorController {
    * 保存超时或保存仍在进行时结果未知，服务端可能已保存并激活附件，此时绝不删除。
    */
   async discard(): Promise<void> {
-    const { editing, drafts, saveUncertain, saving } = this.state;
-    // 取消尚未返回的详情加载，避免关闭后被旧响应重新打开。
-    this.requestSeq += 1;
-    if (saveUncertain || saving) {
+    const { editing, drafts, needsVerification, saving } = this.state;
+    // 使本次编辑会话失效：取消未返回的详情请求，并让迟到的上传自行清理。
+    this.invalidateSession();
+    if (needsVerification || saving) {
       this.notice(
         'info',
         '上次保存结果未确认，已保留服务端可能已保存的附件；请在列表中核对后再操作。',
@@ -500,10 +515,19 @@ export class AlumniEditorController {
       this.notice('info', '请先保存该段学籍，再上传档案');
       return;
     }
+    const alumniId = editing.id;
+    const enrollmentId = draft.id;
+    const session = this.sessionToken;
     const uploadingKey = `${draft.key}-${fileType}`;
     this.update({ uploadingKey });
     try {
-      const uploaded = await this.api.uploadFile(editing.id, draft.id, fileType, file);
+      const uploaded = await this.api.uploadFile(alumniId, enrollmentId, fileType, file);
+      if (!this.isSessionCurrent(session)) {
+        // 上传期间已关闭或切换到其他记录：这份草稿不属于当前会话，
+        // 立刻自行删除，不写当前编辑器状态，也不提示。
+        await this.deleteDraftQuietly(alumniId, enrollmentId, uploaded.id);
+        return;
+      }
       this.update({
         drafts: this.state.drafts.map((item) =>
           item.key === draft.key
@@ -517,9 +541,25 @@ export class AlumniEditorController {
       });
       this.notice('success', `${FILE_TYPE_LABELS[fileType]}已加入草稿，保存全部修改后生效`);
     } catch (error) {
-      this.notice('error', errorText(error, '文件上传失败'));
+      if (this.isSessionCurrent(session)) {
+        this.notice('error', errorText(error, '文件上传失败'));
+      }
     } finally {
-      this.update({ uploadingKey: null });
+      if (this.isSessionCurrent(session) && this.state.uploadingKey === uploadingKey) {
+        this.update({ uploadingKey: null });
+      }
+    }
+  }
+
+  private async deleteDraftQuietly(
+    alumniId: number,
+    enrollmentId: number,
+    fileId: number,
+  ): Promise<void> {
+    try {
+      await this.api.deleteDraftFile(alumniId, enrollmentId, fileId);
+    } catch {
+      // 会话已失效时的兜底清理；失败不影响当前会话。
     }
   }
 
@@ -566,7 +606,12 @@ export class AlumniEditorController {
   }
 
   async save(values: AlumniPersonalValues): Promise<SaveOutcome> {
-    const { editing, drafts } = this.state;
+    const { editing, drafts, needsVerification } = this.state;
+    if (needsVerification) {
+      // 上次保存超时，服务端可能已经提交；必须先核对再重试，避免重复建档。
+      this.notice('info', '上次保存结果未确认，请重新加载核对后再保存');
+      return 'needs-verification';
+    }
     const errors = validateEnrollmentDrafts(drafts, {
       creating: !editing,
       domains: this.getContext().domains,
@@ -595,14 +640,15 @@ export class AlumniEditorController {
         await this.api.create(payload);
         this.notice('success', '校友档案已新增');
       }
+      this.invalidateSession();
       this.update(initialState());
       await this.onSaved?.();
       return 'saved';
     } catch (error) {
       const outcome = classifySaveError(error);
       if (outcome === 'timeout') {
-        // 超时不按失败处理：保留草稿与附件，等待管理员核对服务端结果。
-        this.update({ saveUncertain: true });
+        // 超时不按失败处理：保留草稿与附件，进入待核对状态并拦截再次保存。
+        this.update({ needsVerification: true });
         this.notice(
           'info',
           '保存请求超时，服务端可能已经保存。请刷新列表核对后再操作，本次附件不会被清理。',
