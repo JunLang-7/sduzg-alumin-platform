@@ -20,11 +20,46 @@ import (
 	"go.uber.org/zap"
 )
 
-// alumniExportColumnHeaders 是当前导出/导入模板列：一行一段学籍，个人信息重复填充。
-var alumniExportColumnHeaders = []string{
-	"姓名", "培养层次", "年级", "班级", "届数", "辅导员", "导师", "专业",
-	"培养方式", "行业", "工作单位", "职务", "通讯地址", "性别", "手机号", "邮箱", "所属领域",
+// alumniSheetColumn 是导入/导出表的一列：表头与取值只在这里声明。
+// 导入侧将在后续工单复用同一份定义；当前先驱动导出与模板。
+type alumniSheetColumn struct {
+	header string
+	value  func(row do.AlumniExportRow, domainCode string) string
 }
+
+// alumniSheetColumns 是当前导出/模板列：一行一段学籍，个人信息重复填充。
+var alumniSheetColumns = []alumniSheetColumn{
+	{header: "姓名", value: func(row do.AlumniExportRow, _ string) string { return row.Profile.Name }},
+	{header: "培养层次", value: func(row do.AlumniExportRow, _ string) string {
+		return TrainingLevelLabel(row.Enrollment.TrainingLevel)
+	}},
+	{header: "年级", value: func(row do.AlumniExportRow, _ string) string { return row.Enrollment.Grade }},
+	{header: "班级", value: func(row do.AlumniExportRow, _ string) string { return stringOrEmpty(row.Enrollment.ClassName) }},
+	{header: "届数", value: func(row do.AlumniExportRow, _ string) string { return stringOrEmpty(row.Enrollment.Cohort) }},
+	{header: "辅导员", value: func(row do.AlumniExportRow, _ string) string { return stringOrEmpty(row.Enrollment.Counselor) }},
+	{header: "导师", value: func(row do.AlumniExportRow, _ string) string { return stringOrEmpty(row.Enrollment.Mentor) }},
+	{header: "专业", value: func(row do.AlumniExportRow, _ string) string { return stringOrEmpty(row.Enrollment.Major) }},
+	{header: "培养方式", value: func(row do.AlumniExportRow, _ string) string { return stringOrEmpty(row.Enrollment.TrainingMode) }},
+	{header: "行业", value: func(row do.AlumniExportRow, _ string) string { return stringOrEmpty(row.Profile.Industry) }},
+	{header: "工作单位", value: func(row do.AlumniExportRow, _ string) string { return stringOrEmpty(row.Profile.WorkUnit) }},
+	{header: "职务", value: func(row do.AlumniExportRow, _ string) string { return stringOrEmpty(row.Profile.Position) }},
+	{header: "通讯地址", value: func(row do.AlumniExportRow, _ string) string { return stringOrEmpty(row.Profile.MailingAddress) }},
+	{header: "性别", value: func(row do.AlumniExportRow, _ string) string { return stringOrEmpty(row.Profile.Gender) }},
+	{header: "手机号", value: func(row do.AlumniExportRow, _ string) string { return stringOrEmpty(row.Profile.Mobile) }},
+	{header: "邮箱", value: func(row do.AlumniExportRow, _ string) string { return stringOrEmpty(row.Profile.Email) }},
+	{header: "所属领域", value: func(_ do.AlumniExportRow, domainCode string) string { return domainCode }},
+}
+
+func sheetHeaders(columns []alumniSheetColumn) []string {
+	headers := make([]string, len(columns))
+	for i, column := range columns {
+		headers[i] = column.header
+	}
+	return headers
+}
+
+// alumniExportColumnHeaders 由列定义派生，导出与模板共用同一顺序。
+var alumniExportColumnHeaders = sheetHeaders(alumniSheetColumns)
 
 // legacyAlumniColumnHeaders 是不含所属领域的 15 列历史模板顺序，仍可导入。
 var legacyAlumniColumnHeaders = []string{
@@ -62,30 +97,14 @@ func sanitizeExportValue(v string) string {
 }
 
 func exportRow(row do.AlumniExportRow, domainCode string) []string {
-	profile := row.Profile
-	enrollment := row.Enrollment
-	if profile == nil || enrollment == nil {
+	if row.Profile == nil || row.Enrollment == nil {
 		return nil
 	}
-	return []string{
-		sanitizeExportValue(profile.Name),
-		sanitizeExportValue(TrainingLevelLabel(enrollment.TrainingLevel)),
-		sanitizeExportValue(enrollment.Grade),
-		sanitizeExportValue(stringOrEmpty(enrollment.ClassName)),
-		sanitizeExportValue(stringOrEmpty(enrollment.Cohort)),
-		sanitizeExportValue(stringOrEmpty(enrollment.Counselor)),
-		sanitizeExportValue(stringOrEmpty(enrollment.Mentor)),
-		sanitizeExportValue(stringOrEmpty(enrollment.Major)),
-		sanitizeExportValue(stringOrEmpty(enrollment.TrainingMode)),
-		sanitizeExportValue(stringOrEmpty(profile.Industry)),
-		sanitizeExportValue(stringOrEmpty(profile.WorkUnit)),
-		sanitizeExportValue(stringOrEmpty(profile.Position)),
-		sanitizeExportValue(stringOrEmpty(profile.MailingAddress)),
-		sanitizeExportValue(stringOrEmpty(profile.Gender)),
-		sanitizeExportValue(stringOrEmpty(profile.Mobile)),
-		sanitizeExportValue(stringOrEmpty(profile.Email)),
-		sanitizeExportValue(domainCode),
+	values := make([]string, len(alumniSheetColumns))
+	for i, column := range alumniSheetColumns {
+		values[i] = sanitizeExportValue(column.value(row, domainCode))
 	}
+	return values
 }
 
 // Export 导出当前筛选结果。平铺时一行一段有权限且符合筛选的学籍。
@@ -259,8 +278,8 @@ func buildTemplateXLSX() (*ExportResult, error) {
 	f := excelize.NewFile()
 	defer f.Close()
 
-	headerRow := make([]any, len(alumniImportColumnHeaders))
-	for i, h := range alumniImportColumnHeaders {
+	headerRow := make([]any, len(alumniExportColumnHeaders))
+	for i, h := range alumniExportColumnHeaders {
 		headerRow[i] = h
 	}
 	if err := f.SetSheetRow("Sheet1", "A1", &headerRow); err != nil {
@@ -269,7 +288,7 @@ func buildTemplateXLSX() (*ExportResult, error) {
 	}
 
 	// 数据表只写表头 + 一条空白行；示例与填写规则放到「填写说明」，避免示例数据被误导入。
-	emptyRow := make([]any, len(alumniImportColumnHeaders))
+	emptyRow := make([]any, len(alumniExportColumnHeaders))
 	for i := range emptyRow {
 		emptyRow[i] = ""
 	}
