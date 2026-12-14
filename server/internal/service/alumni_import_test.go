@@ -507,6 +507,41 @@ func TestImportDoesNotInferIdentityFromSameNameAndMobile(t *testing.T) {
 	}
 }
 
+func TestImportKeepsValidRowsAndSkipsOutOfScopeOrInvalidRows(t *testing.T) {
+	reader, err := buildXLSXReader(alumniImportColumnHeaders, [][]string{
+		currentRow("有效校友", "硕士", "2020级", common.DataDomainMPA),
+		currentRow("越域校友", "本科", "2021级", common.DataDomainUndergraduate),
+		currentRow("无效领域", "硕士", "2022级", "unknown"),
+	})
+	if err != nil {
+		t.Fatalf("build xlsx: %v", err)
+	}
+	store := &fakeAlumniStore{}
+	svc := NewAlumniService(store, nil, &fakeImportDataDomainStore{domains: []*model.DataDomain{
+		{ID: 1, Code: common.DataDomainUndergraduate, Name: "本科生", Status: common.DataDomainStatusActive},
+		{ID: 2, Code: common.DataDomainMPA, Name: "MPA", Status: common.DataDomainStatusActive},
+	}})
+
+	result, err := svc.Import(context.Background(), common.AccessContext{
+		UserID: 7, Role: common.RoleAdmin, DomainIDs: []uint64{2, 3},
+	}, nil, reader)
+	if err != nil {
+		t.Fatalf("Import() error = %v", err)
+	}
+	if result.Total != 3 || result.Success != 1 || len(result.Errors) != 2 {
+		t.Fatalf("unexpected import result: %+v", result)
+	}
+	if len(store.batchInputs) != 1 || len(store.batchInputs[0].Enrollments) != 1 || store.batchInputs[0].Enrollments[0].DataDomainID != 2 {
+		t.Fatalf("only the valid row may be written, got %+v", store.batchInputs)
+	}
+	if !strings.Contains(result.Errors[0].Message, "无权导入该所属领域") {
+		t.Fatalf("expected out-of-scope row error, got %+v", result.Errors[0])
+	}
+	if !strings.Contains(result.Errors[1].Message, "所属领域无效") {
+		t.Fatalf("expected invalid-domain row error, got %+v", result.Errors[1])
+	}
+}
+
 func TestImportPartialErrors(t *testing.T) {
 	reader, err := buildXLSXReader(legacyAlumniColumnHeaders, [][]string{
 		{"张三", "2020级"},
