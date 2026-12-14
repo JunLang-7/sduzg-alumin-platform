@@ -10,7 +10,7 @@ fixture="$workdir/source"
 remote="$workdir/wiki.git"
 mkdir -p "$fixture/.github/scripts" "$fixture/docs/release-notes" "$workdir/seed"
 cp "$repo_root/.github/scripts/sync-wiki.sh" "$fixture/.github/scripts/"
-cp "$repo_root/docs/api.md" "$repo_root/docs/deployment.md" "$repo_root/docs/平台使用说明.md" "$fixture/docs/"
+cp "$repo_root/docs/api.md" "$repo_root/docs/deployment.md" "$repo_root/docs/平台使用说明.md" "$repo_root/docs/术语表.md" "$fixture/docs/"
 cp "$repo_root/docs/release-notes/README.md" "$fixture/docs/release-notes/"
 source_checksum="$(git hash-object "$fixture/docs/api.md")"
 
@@ -33,11 +33,12 @@ script="$fixture/.github/scripts/sync-wiki.sh"
 
 bash "$script" --dry-run >"$workdir/dry-run.log"
 grep -Fq 'docs/api.md → 接口文档.md' "$workdir/dry-run.log"
+grep -Fq 'docs/术语表.md → 术语表.md' "$workdir/dry-run.log"
 before="$(git --git-dir="$remote" rev-parse HEAD)"
 bash "$script" >"$workdir/first.log"
 after="$(git --git-dir="$remote" rev-parse HEAD)"
 [[ "$before" != "$after" ]]
-for page in 平台使用说明 部署说明 接口文档 版本发布记录 Home _Sidebar Existing; do
+for page in 平台使用说明 部署说明 接口文档 术语表 版本发布记录 Home _Sidebar Existing; do
   git --git-dir="$remote" cat-file -e "HEAD:$page.md"
 done
 for page in Home _Sidebar; do
@@ -61,7 +62,7 @@ if grep -Eq '\]\((README\.md|deployment\.md|平台使用说明\.md|\.\./server/)
   exit 1
 fi
 [[ "$source_checksum" == "$(git hash-object "$fixture/docs/api.md")" ]]
-for mapping in '平台使用说明:平台使用说明' 'deployment:部署说明' 'release-notes/README:版本发布记录'; do
+for mapping in '平台使用说明:平台使用说明' 'deployment:部署说明' '术语表:术语表' 'release-notes/README:版本发布记录'; do
   git --git-dir="$remote" show "HEAD:${mapping#*:}.md" >"$workdir/page.md"
   cmp "$fixture/docs/${mapping%%:*}.md" "$workdir/page.md"
 done
