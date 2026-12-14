@@ -82,14 +82,7 @@ func (s EnrollmentSet) Validate(submitted []do.AlumniEnrollmentInput) ([]do.Alum
 			return nil, common.ErrInvalidRequest
 		}
 		if item.ID == 0 {
-			if len(item.ActivateFileIDs) > 0 || len(item.RemoveFileIDs) > 0 {
-				// 新增学籍尚未落库，不能提前绑定文件草稿。
-				return nil, common.ErrInvalidRequest
-			}
-			if !validExplicitTrainingLevel(item.TrainingLevel) {
-				return nil, common.ErrInvalidTrainingLevel
-			}
-			if err := assignEnrollmentDomainInScope(&item, s.scope); err != nil {
+			if err := s.validateNewEnrollment(&item); err != nil {
 				return nil, err
 			}
 			added++
@@ -118,7 +111,7 @@ func (s EnrollmentSet) Validate(submitted []do.AlumniEnrollmentInput) ([]do.Alum
 		validated = append(validated, item)
 	}
 
-	if err := validateEnrollmentTrainingCategories(validated, s.categoryCodes); err != nil {
+	if err := s.ValidateCategories(validated); err != nil {
 		return nil, err
 	}
 	// 版本不匹配放在类别校验之后，与原有分层顺序保持一致：层次与类别组合
@@ -134,6 +127,39 @@ func (s EnrollmentSet) Validate(submitted []do.AlumniEnrollmentInput) ([]do.Alum
 		return nil, common.ErrLastEnrollment
 	}
 	return validated, nil
+}
+
+// ValidateNewEnrollment 应用新增学籍的结构与写入目标规则：年级、文件变更、
+// 明确培养层次与目标数据域。层次与类别组合由 ValidateCategories 单独判断，
+// 便于导入在确认数据域可用后给出对应的行级文案。只接受尚未落库的新增学籍。
+func (s EnrollmentSet) ValidateNewEnrollment(item do.AlumniEnrollmentInput) (do.AlumniEnrollmentInput, error) {
+	if item.ID != 0 || item.Deleted {
+		return item, common.ErrInvalidRequest
+	}
+	if item.Grade == "" {
+		return item, common.ErrInvalidRequest
+	}
+	if err := s.validateNewEnrollment(&item); err != nil {
+		return item, err
+	}
+	return item, nil
+}
+
+// ValidateCategories 应用层次与培养类别组合校验；缺少类别编码时跳过。
+func (s EnrollmentSet) ValidateCategories(items []do.AlumniEnrollmentInput) error {
+	return validateEnrollmentTrainingCategories(items, s.categoryCodes)
+}
+
+// validateNewEnrollment 是新增学籍在编辑保存与导入之间共用的结构校验。
+func (s EnrollmentSet) validateNewEnrollment(item *do.AlumniEnrollmentInput) error {
+	if len(item.ActivateFileIDs) > 0 || len(item.RemoveFileIDs) > 0 {
+		// 新增学籍尚未落库，不能提前绑定文件草稿。
+		return common.ErrInvalidRequest
+	}
+	if !validExplicitTrainingLevel(item.TrainingLevel) {
+		return common.ErrInvalidTrainingLevel
+	}
+	return assignEnrollmentDomainInScope(item, s.scope)
 }
 
 // validateVersions 预检已保存学籍的版本，避免把明显过期的提交送进事务。

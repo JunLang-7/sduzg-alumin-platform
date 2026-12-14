@@ -78,6 +78,7 @@ func (s *AlumniService) Import(ctx context.Context, operator common.AccessContex
 	domainByCode := map[string]*model.DataDomain{}
 	domainByName := map[string]*model.DataDomain{}
 	domainByID := map[uint64]*model.DataDomain{}
+	categoryCodes := map[uint64]string{}
 	domainOptions := ""
 	var domainLookup func(raw string) *model.DataDomain
 	needDomainLookup := hasDomainColumn || targetProfile.DataDomainID == 0 || layout.inferTrainingLevel()
@@ -97,6 +98,7 @@ func (s *AlumniService) Import(ctx context.Context, operator common.AccessContex
 			domainByCode[strings.ToLower(domain.Code)] = domain
 			domainByName[strings.ToLower(domain.Name)] = domain
 			domainByID[domain.ID] = domain
+			categoryCodes[domain.ID] = domain.Code
 			if domain.Status == common.DataDomainStatusActive {
 				activeDomains = append(activeDomains, domain)
 			}
@@ -116,6 +118,10 @@ func (s *AlumniService) Import(ctx context.Context, operator common.AccessContex
 			return nil
 		}
 	}
+	// 导入的每一行都是一段新增学籍，逐行复用编辑保存同一套新增规则；
+	// 数据域是否可用与“所属领域”列的解析仍属于导入专有逻辑。
+	enrollmentSet := NewEnrollmentSet(nil, scope).WithCategoryCodes(categoryCodes)
+
 	var parsedRows []parsedImportRow
 	rowErrors := make([]dto.AlumniRowError, 0)
 	dataRowCount := 0
@@ -202,20 +208,18 @@ func (s *AlumniService) Import(ctx context.Context, operator common.AccessContex
 			rowErrors = append(rowErrors, dto.AlumniRowError{Row: rowNum, Name: "", Message: "姓名为空"})
 			continue
 		}
-		if parsed.enrollment.Grade == "" {
-			rowErrors = append(rowErrors, dto.AlumniRowError{Row: rowNum, Name: parsed.personal.Name, Message: "年级为空"})
+		enrollment, err := enrollmentSet.ValidateNewEnrollment(parsed.enrollment)
+		if err != nil {
+			rowErrors = append(rowErrors, dto.AlumniRowError{Row: rowNum, Name: parsed.personal.Name, Message: importEnrollmentRuleMessage(err)})
 			continue
 		}
-		if !validExplicitTrainingLevel(parsed.enrollment.TrainingLevel) {
-			rowErrors = append(rowErrors, dto.AlumniRowError{Row: rowNum, Name: parsed.personal.Name, Message: "培养层次无效或缺失：请填写 本科 / 硕士 / 博士"})
-			continue
-		}
+		parsed.enrollment = enrollment
 		domain := domainByID[domainID]
 		if domain == nil || domain.Status != common.DataDomainStatusActive {
 			rowErrors = append(rowErrors, dto.AlumniRowError{Row: rowNum, Name: parsed.personal.Name, Message: "目标培养类别无效或已停用"})
 			continue
 		}
-		if !common.TrainingLevelAllowsDataDomainCode(parsed.enrollment.TrainingLevel, domain.Code) {
+		if err := enrollmentSet.ValidateCategories([]do.AlumniEnrollmentInput{parsed.enrollment}); err != nil {
 			rowErrors = append(rowErrors, dto.AlumniRowError{Row: rowNum, Name: parsed.personal.Name, Message: "培养层次与目标培养类别不匹配"})
 			continue
 		}
@@ -288,6 +292,21 @@ func (s *AlumniService) Import(ctx context.Context, operator common.AccessContex
 		_ = s.exportCache.Invalidate(ctx)
 	}
 	return result, nil
+}
+
+// importEnrollmentRuleMessage 把新增学籍规则的业务错误还原为导入的行级文案。
+// 导入不会提交文件变更，ErrInvalidRequest 只可能来自缺少年级。
+func importEnrollmentRuleMessage(err error) string {
+	switch {
+	case errors.Is(err, common.ErrInvalidTrainingLevel):
+		return "培养层次无效或缺失：请填写 本科 / 硕士 / 博士"
+	case errors.Is(err, common.ErrPermissionDenied):
+		return "无权导入该所属领域"
+	case errors.Is(err, common.ErrInvalidDataDomain):
+		return "所属领域为空"
+	default:
+		return "年级为空"
+	}
 }
 
 // detectImportLayout 识别当前模板、16 列历史模板和 15 列历史模板。

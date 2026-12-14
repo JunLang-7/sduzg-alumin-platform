@@ -542,6 +542,58 @@ func TestImportKeepsValidRowsAndSkipsOutOfScopeOrInvalidRows(t *testing.T) {
 	}
 }
 
+// TestImportEnrollmentSetRulesKeepValidRows 确认导入逐行复用 EnrollmentSet 后，
+// 同一张表的有效行、越域行、无效域行与层次类别不匹配行仍按行返回错误，
+// 且只有有效行写入。
+func TestImportEnrollmentSetRulesKeepValidRows(t *testing.T) {
+	reader, err := buildXLSXReader(currentAlumniSheetLayout.headers(), [][]string{
+		currentRow("有效校友", "硕士", "2020级", common.DataDomainMPA),
+		currentRow("越域校友", "本科", "2021级", common.DataDomainUndergraduate),
+		currentRow("无效领域校友", "硕士", "2022级", "unknown"),
+		currentRow("类别不匹配校友", "博士", "2023级", common.DataDomainMPA),
+	})
+	if err != nil {
+		t.Fatalf("build xlsx: %v", err)
+	}
+	store := &fakeAlumniStore{}
+	svc := NewAlumniService(store, nil, &fakeImportDataDomainStore{domains: []*model.DataDomain{
+		{ID: 1, Code: common.DataDomainUndergraduate, Name: "本科生", Status: common.DataDomainStatusActive},
+		{ID: 2, Code: common.DataDomainMPA, Name: "MPA", Status: common.DataDomainStatusActive},
+	}})
+
+	// 多域管理员才走“按所属领域列逐行判权”的分支；单域管理员会被
+	// 自动落到唯一授权域并给出目标类别不一致的提示。
+	result, err := svc.Import(context.Background(), common.AccessContext{
+		UserID: 7, Role: common.RoleAdmin, DomainIDs: []uint64{2, 3},
+	}, nil, reader)
+	if err != nil {
+		t.Fatalf("Import() error = %v", err)
+	}
+	if result.Total != 4 || result.Success != 1 || len(result.Errors) != 3 {
+		t.Fatalf("unexpected import result: %+v", result)
+	}
+	for index, wantRow := range []int{3, 4, 5} {
+		if result.Errors[index].Row != wantRow {
+			t.Fatalf("row error %d = %+v, want row %d", index, result.Errors[index], wantRow)
+		}
+	}
+	if !strings.Contains(result.Errors[0].Message, "无权导入该所属领域") {
+		t.Fatalf("expected out-of-scope row error, got %+v", result.Errors[0])
+	}
+	if !strings.Contains(result.Errors[1].Message, "所属领域无效") {
+		t.Fatalf("expected invalid-domain row error, got %+v", result.Errors[1])
+	}
+	if result.Errors[2].Message != "培养层次与目标培养类别不匹配" {
+		t.Fatalf("expected category-mismatch row error, got %+v", result.Errors[2])
+	}
+	if len(store.batchInputs) != 1 || store.batchInputs[0].Personal.Name != "有效校友" {
+		t.Fatalf("only the valid row may be written, got %+v", store.batchInputs)
+	}
+	if domainID := store.batchInputs[0].Enrollments[0].DataDomainID; domainID != 2 {
+		t.Fatalf("valid row domain = %d, want 2", domainID)
+	}
+}
+
 func TestImportPartialErrors(t *testing.T) {
 	reader, err := buildXLSXReader(legacyAlumniSheetLayout.headers(), [][]string{
 		{"张三", "2020级"},

@@ -408,3 +408,120 @@ func TestEnrollmentSetValidateRejectsEmptyScope(t *testing.T) {
 		t.Fatalf("Validate() error = %v, want ErrPermissionDenied", err)
 	}
 }
+
+// TestEnrollmentSetValidateNewEnrollment 覆盖导入逐行复用的新增学籍结构规则：
+// 年级、文件变更、培养层次与写入目标。
+func TestEnrollmentSetValidateNewEnrollment(t *testing.T) {
+	cases := []struct {
+		name       string
+		scope      visibility.Scope
+		input      do.AlumniEnrollmentInput
+		wantErr    error
+		wantDomain uint64
+	}{
+		{
+			name:       "显式目标域合法",
+			scope:      visibility.Of([]uint64{2}),
+			input:      enrollmentSetCreate(2, common.TrainingLevelMaster, "2020级"),
+			wantDomain: 2,
+		},
+		{
+			name:       "单域自动补齐目标域",
+			scope:      visibility.Of([]uint64{2}),
+			input:      enrollmentSetCreate(0, common.TrainingLevelMaster, "2020级"),
+			wantDomain: 2,
+		},
+		{
+			name:    "缺少年级",
+			scope:   visibility.Of([]uint64{2}),
+			input:   enrollmentSetCreate(2, common.TrainingLevelMaster, ""),
+			wantErr: common.ErrInvalidRequest,
+		},
+		{
+			name:    "培养层次无效",
+			scope:   visibility.Of([]uint64{2}),
+			input:   enrollmentSetCreate(2, common.TrainingLevelUnverified, "2020级"),
+			wantErr: common.ErrInvalidTrainingLevel,
+		},
+		{
+			name:    "多域视野未填数据域",
+			scope:   visibility.Of([]uint64{2, 3}),
+			input:   enrollmentSetCreate(0, common.TrainingLevelMaster, "2020级"),
+			wantErr: common.ErrInvalidDataDomain,
+		},
+		{
+			name:    "显式越域",
+			scope:   visibility.Of([]uint64{2}),
+			input:   enrollmentSetCreate(3, common.TrainingLevelMaster, "2020级"),
+			wantErr: common.ErrPermissionDenied,
+		},
+		{
+			name:    "新增学籍携带文件变更",
+			scope:   visibility.Of([]uint64{2}),
+			input:   do.AlumniEnrollmentInput{DataDomainID: 2, TrainingLevel: common.TrainingLevelMaster, Grade: "2020级", ActivateFileIDs: []uint64{42}},
+			wantErr: common.ErrInvalidRequest,
+		},
+		{
+			name:    "无可见数据域",
+			scope:   visibility.None(),
+			input:   enrollmentSetCreate(2, common.TrainingLevelMaster, "2020级"),
+			wantErr: common.ErrPermissionDenied,
+		},
+	}
+
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			set := NewEnrollmentSet(nil, testCase.scope)
+			validated, err := set.ValidateNewEnrollment(testCase.input)
+			if testCase.wantErr != nil {
+				if !errors.Is(err, testCase.wantErr) {
+					t.Fatalf("ValidateNewEnrollment() error = %v, want %v", err, testCase.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("ValidateNewEnrollment() unexpected error = %v", err)
+			}
+			if validated.DataDomainID != testCase.wantDomain {
+				t.Fatalf("validated domain = %d, want %d", validated.DataDomainID, testCase.wantDomain)
+			}
+		})
+	}
+}
+
+// TestEnrollmentSetValidateCategories 确认导入与编辑共用同一层次类别组合规则。
+func TestEnrollmentSetValidateCategories(t *testing.T) {
+	cases := []struct {
+		name    string
+		codes   map[uint64]string
+		item    do.AlumniEnrollmentInput
+		wantErr error
+	}{
+		{
+			name:  "组合合法",
+			codes: enrollmentSetCategoryCodes(),
+			item:  enrollmentSetCreate(2, common.TrainingLevelMaster, "2020级"),
+		},
+		{
+			name:    "组合不合法",
+			codes:   enrollmentSetCategoryCodes(),
+			item:    enrollmentSetCreate(2, common.TrainingLevelDoctor, "2020级"),
+			wantErr: common.ErrEnrollmentCategoryMismatch,
+		},
+		{
+			name:  "未配置类别编码时跳过",
+			codes: nil,
+			item:  enrollmentSetCreate(2, common.TrainingLevelDoctor, "2020级"),
+		},
+	}
+
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			set := NewEnrollmentSet(nil, visibility.All()).WithCategoryCodes(testCase.codes)
+			err := set.ValidateCategories([]do.AlumniEnrollmentInput{testCase.item})
+			if !errors.Is(err, testCase.wantErr) {
+				t.Fatalf("ValidateCategories() error = %v, want %v", err, testCase.wantErr)
+			}
+		})
+	}
+}
