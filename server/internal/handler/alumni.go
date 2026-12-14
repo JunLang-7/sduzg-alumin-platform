@@ -1,12 +1,10 @@
 package handler
 
 import (
-	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
 
-	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/common"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/dto"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/middleware"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/response"
@@ -45,8 +43,10 @@ func NewAlumniHandler(alumni *service.AlumniService) *AlumniHandler {
 //	@Param			mobile			query		string	false	"手机号；需 alumni.sensitive.read 权限"
 //	@Param			data_domain_id	query		integer	false	"数据域 ID；不传则在调用者可用范围内查询"
 //	@Success		200				{object}	response.Body{data=dto.AlumniListItemPage}
+//	@Failure		400				{object}	response.Body	"查询参数不正确"
 //	@Failure		401				{object}	response.Body	"未登录或令牌失效"
 //	@Failure		403				{object}	response.Body	"非管理员，或数据域不在可访问范围"
+//	@Failure		500				{object}	response.Body	"服务器内部错误"
 //	@Failure		503				{object}	response.Body	"数据库不可用"
 //	@Security		BearerAuth
 //	@Router			/alumni [get]
@@ -64,19 +64,11 @@ func (h *AlumniHandler) List(c *gin.Context) {
 	}
 
 	result, err := h.alumni.List(c.Request.Context(), req, *access)
-	if err == nil {
-		response.Success(c, result)
+	if err != nil {
+		respondError(c, err)
 		return
 	}
-
-	switch {
-	case errors.Is(err, common.ErrPermissionDenied):
-		response.Fail(c, http.StatusForbidden, response.CodeForbidden, "权限不足")
-	case errors.Is(err, common.ErrDatabaseUnavailable):
-		response.Fail(c, http.StatusServiceUnavailable, response.CodeServiceUnavailable, "database is unavailable")
-	default:
-		response.Fail(c, http.StatusInternalServerError, response.CodeInternalError, "internal server error")
-	}
+	response.Success(c, result)
 }
 
 // Detail 按 ID 查询校友档案详情。
@@ -88,8 +80,11 @@ func (h *AlumniHandler) List(c *gin.Context) {
 //	@Param			id	path		integer	true	"校友档案 ID"
 //	@Success		200	{object}	response.Body{data=dto.AlumniDetail}
 //	@Failure		400	{object}	response.Body	"校友 ID 无效"
+//	@Failure		401	{object}	response.Body	"未登录或令牌失效"
 //	@Failure		403	{object}	response.Body	"权限不足，或档案不在可访问数据域内"
 //	@Failure		404	{object}	response.Body	"对应校友不存在"
+//	@Failure		409	{object}	response.Body	"该校友档案暂不支持整人删除"
+//	@Failure		500	{object}	response.Body	"服务器内部错误"
 //	@Failure		503	{object}	response.Body	"数据库不可用"
 //	@Security		BearerAuth
 //	@Router			/alumni/{id} [get]
@@ -107,23 +102,11 @@ func (h *AlumniHandler) Detail(c *gin.Context) {
 	}
 
 	result, err := h.alumni.GetByID(c.Request.Context(), id, *access)
-	if err == nil {
-		response.Success(c, result)
+	if err != nil {
+		respondError(c, err)
 		return
 	}
-
-	switch {
-	case errors.Is(err, common.ErrPermissionDenied):
-		response.Fail(c, http.StatusForbidden, response.CodeForbidden, "权限不足")
-	case errors.Is(err, common.ErrAlumniMultiEnrollment):
-		response.Fail(c, http.StatusConflict, response.CodeConflict, "该校友档案暂不支持整人删除")
-	case errors.Is(err, common.ErrAlumniNotFound):
-		response.Fail(c, http.StatusNotFound, response.CodeNotFound, "对应校友不存在")
-	case errors.Is(err, common.ErrDatabaseUnavailable):
-		response.Fail(c, http.StatusServiceUnavailable, response.CodeServiceUnavailable, "database is unavailable")
-	default:
-		response.Fail(c, http.StatusInternalServerError, response.CodeInternalError, "internal server error")
-	}
+	response.Success(c, result)
 }
 
 // Create 新增校友档案，成功返回 HTTP 201。
@@ -136,7 +119,9 @@ func (h *AlumniHandler) Detail(c *gin.Context) {
 //	@Param			request	body		dto.AdminAlumniCreateRequest	true	"档案字段；name 与 grade 必填"
 //	@Success		201		{object}	response.Body{data=dto.AlumniDetail}
 //	@Failure		400		{object}	response.Body	"参数不正确、数据域无效，或培养层次与培养类别不匹配"
+//	@Failure		401		{object}	response.Body	"未登录或令牌失效"
 //	@Failure		403		{object}	response.Body	"权限不足"
+//	@Failure		500		{object}	response.Body	"服务器内部错误"
 //	@Failure		503		{object}	response.Body	"数据库或数据域不可用"
 //	@Security		BearerAuth
 //	@Router			/admin/alumni [post]
@@ -154,29 +139,11 @@ func (h *AlumniHandler) Create(c *gin.Context) {
 	}
 
 	result, err := h.alumni.Create(c.Request.Context(), *access, req)
-	if err == nil {
-		response.JSON(c, http.StatusCreated, response.CodeSuccess, "success", result)
+	if err != nil {
+		respondErrorWith(c, err, createAlumniErrors)
 		return
 	}
-
-	switch {
-	case errors.Is(err, common.ErrPermissionDenied):
-		response.Fail(c, http.StatusForbidden, response.CodeForbidden, "权限不足")
-	case errors.Is(err, common.ErrInvalidRequest):
-		response.Fail(c, http.StatusBadRequest, response.CodeBadRequest, "invalid request")
-	case errors.Is(err, common.ErrInvalidTrainingLevel):
-		response.Fail(c, http.StatusBadRequest, response.CodeBadRequest, "培养层次无效，请选择本科、硕士或博士")
-	case errors.Is(err, common.ErrEnrollmentCategoryMismatch):
-		response.Fail(c, http.StatusBadRequest, response.CodeBadRequest, "培养层次与培养类别不匹配")
-	case errors.Is(err, common.ErrInvalidDataDomain):
-		response.Fail(c, http.StatusBadRequest, response.CodeBadRequest, "数据域无效")
-	case errors.Is(err, common.ErrDataDomainUnavailable):
-		response.Fail(c, http.StatusServiceUnavailable, response.CodeServiceUnavailable, "数据域不可用")
-	case errors.Is(err, common.ErrDatabaseUnavailable):
-		response.Fail(c, http.StatusServiceUnavailable, response.CodeServiceUnavailable, "database is unavailable")
-	default:
-		response.Fail(c, http.StatusInternalServerError, response.CodeInternalError, "internal server error")
-	}
+	response.JSON(c, http.StatusCreated, response.CodeSuccess, "success", result)
 }
 
 // Update 按 ID 更新校友档案。
@@ -190,9 +157,11 @@ func (h *AlumniHandler) Create(c *gin.Context) {
 //	@Param			request	body		dto.AdminAlumniUpdateRequest	true	"档案字段；name 与 grade 必填"
 //	@Success		200		{object}	response.Body{data=dto.AlumniDetail}
 //	@Failure		400		{object}	response.Body	"参数不正确，或培养层次与培养类别不匹配"
+//	@Failure		401		{object}	response.Body	"未登录或令牌失效"
 //	@Failure		403		{object}	response.Body	"权限不足，或档案不在可访问数据域内"
-//	@Failure		409		{object}	response.Body	"版本冲突或至少保留一段有效学籍"
-//	@Failure		404		{object}	response.Body	"对应校友不存在"
+//	@Failure		404		{object}	response.Body	"对应校友、学籍或文件不存在"
+//	@Failure		409		{object}	response.Body	"版本冲突、至少保留一段有效学籍，或该校友档案暂不支持整人删除"
+//	@Failure		500		{object}	response.Body	"服务器内部错误"
 //	@Failure		503		{object}	response.Body	"数据库不可用"
 //	@Security		BearerAuth
 //	@Router			/admin/alumni/{id} [put]
@@ -216,40 +185,12 @@ func (h *AlumniHandler) Update(c *gin.Context) {
 	}
 
 	result, err := h.alumni.Update(c.Request.Context(), *access, id, req)
-	if err == nil {
-		// result 为 nil 表示保存成功但操作者已无可访问学籍，data 返回 null。
-		response.Success(c, result)
+	if err != nil {
+		respondErrorWith(c, err, updateAlumniErrors)
 		return
 	}
-
-	switch {
-	case errors.Is(err, common.ErrPermissionDenied):
-		response.Fail(c, http.StatusForbidden, response.CodeForbidden, "权限不足")
-	case errors.Is(err, common.ErrInvalidRequest):
-		response.Fail(c, http.StatusBadRequest, response.CodeBadRequest, "invalid request")
-	case errors.Is(err, common.ErrInvalidTrainingLevel):
-		response.Fail(c, http.StatusBadRequest, response.CodeBadRequest, "培养层次无效")
-	case errors.Is(err, common.ErrEnrollmentCategoryMismatch):
-		response.Fail(c, http.StatusBadRequest, response.CodeBadRequest, "培养层次与培养类别不匹配")
-	case errors.Is(err, common.ErrLastEnrollment):
-		response.Fail(c, http.StatusConflict, response.CodeConflict, "至少保留一段有效学籍")
-	case errors.Is(err, common.ErrInvalidDataDomain):
-		response.Fail(c, http.StatusBadRequest, response.CodeBadRequest, "目标培养类别不可用")
-	case errors.Is(err, common.ErrVersionConflict):
-		response.Fail(c, http.StatusConflict, response.CodeConflict, "数据已被其他管理员修改，请重新加载后再保存")
-	case errors.Is(err, common.ErrAlumniMultiEnrollment):
-		response.Fail(c, http.StatusConflict, response.CodeConflict, "该校友档案暂不支持整人删除")
-	case errors.Is(err, common.ErrEnrollmentNotFound):
-		response.Fail(c, http.StatusNotFound, response.CodeNotFound, "对应学籍不存在或不在可维护范围")
-	case errors.Is(err, common.ErrFileNotFound):
-		response.Fail(c, http.StatusNotFound, response.CodeFileNotFound, "文件不存在或不属于该学籍")
-	case errors.Is(err, common.ErrAlumniNotFound):
-		response.Fail(c, http.StatusNotFound, response.CodeNotFound, "对应校友不存在")
-	case errors.Is(err, common.ErrDatabaseUnavailable):
-		response.Fail(c, http.StatusServiceUnavailable, response.CodeServiceUnavailable, "database is unavailable")
-	default:
-		response.Fail(c, http.StatusInternalServerError, response.CodeInternalError, "internal server error")
-	}
+	// result 为 nil 表示保存成功但操作者已无可访问学籍，data 返回 null。
+	response.Success(c, result)
 }
 
 // Delete 按 ID 删除校友档案，并级联删除其档案文件。
@@ -259,8 +200,12 @@ func (h *AlumniHandler) Update(c *gin.Context) {
 //	@Produce	json
 //	@Param		id	path		integer	true	"校友档案 ID"
 //	@Success	200	{object}	response.Body{data=dto.DeletedResult}
+//	@Failure	400	{object}	response.Body	"校友 ID 无效"
+//	@Failure	401	{object}	response.Body	"未登录或令牌失效"
 //	@Failure	403	{object}	response.Body	"权限不足，或档案不在可访问数据域内"
 //	@Failure	404	{object}	response.Body	"对应校友不存在"
+//	@Failure	409	{object}	response.Body	"多段学籍，或存在无权维护的历史学籍，无法整人删除"
+//	@Failure	500	{object}	response.Body	"服务器内部错误"
 //	@Failure	503	{object}	response.Body	"数据库不可用"
 //	@Security	BearerAuth
 //	@Router		/admin/alumni/{id} [delete]
@@ -278,25 +223,11 @@ func (h *AlumniHandler) Delete(c *gin.Context) {
 	}
 
 	err = h.alumni.Delete(c.Request.Context(), *access, id)
-	if err == nil {
-		response.Success(c, dto.DeletedResult{Deleted: true})
+	if err != nil {
+		respondError(c, err)
 		return
 	}
-
-	switch {
-	case errors.Is(err, common.ErrPermissionDenied):
-		response.Fail(c, http.StatusForbidden, response.CodeForbidden, "权限不足")
-	case errors.Is(err, common.ErrAlumniMultiEnrollment):
-		response.Fail(c, http.StatusConflict, response.CodeConflict, "该校友档案暂不支持整人删除")
-	case errors.Is(err, common.ErrAlumniHiddenEnrollment):
-		response.Fail(c, http.StatusConflict, response.CodeConflict, "存在无权维护的历史学籍，无法整人删除")
-	case errors.Is(err, common.ErrAlumniNotFound):
-		response.Fail(c, http.StatusNotFound, response.CodeNotFound, "对应校友不存在")
-	case errors.Is(err, common.ErrDatabaseUnavailable):
-		response.Fail(c, http.StatusServiceUnavailable, response.CodeServiceUnavailable, "database is unavailable")
-	default:
-		response.Fail(c, http.StatusInternalServerError, response.CodeInternalError, "internal server error")
-	}
+	response.Success(c, dto.DeletedResult{Deleted: true})
 }
 
 // Export 按当前筛选条件导出校友档案，成功返回文件流而不使用 JSON envelope。
@@ -320,7 +251,10 @@ func (h *AlumniHandler) Delete(c *gin.Context) {
 //	@Param			mobile			query		string			false	"手机号；需 alumni.sensitive.read 权限"
 //	@Param			data_domain_id	query		integer			false	"数据域 ID"
 //	@Success		200				{file}		binary			"Excel 或 CSV 文件流"
+//	@Failure		400				{object}	response.Body	"查询参数不正确"
+//	@Failure		401				{object}	response.Body	"未登录或令牌失效"
 //	@Failure		403				{object}	response.Body	"权限不足"
+//	@Failure		500				{object}	response.Body	"服务器内部错误"
 //	@Failure		503				{object}	response.Body	"数据库不可用"
 //	@Security		BearerAuth
 //	@Router			/admin/alumni/export [get]
@@ -338,20 +272,12 @@ func (h *AlumniHandler) Export(c *gin.Context) {
 	}
 
 	result, err := h.alumni.Export(c.Request.Context(), req, *access)
-	if err == nil {
-		c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%s", result.Filename))
-		c.Data(http.StatusOK, result.ContentType, result.Data)
+	if err != nil {
+		respondError(c, err)
 		return
 	}
-
-	switch {
-	case errors.Is(err, common.ErrPermissionDenied):
-		response.Fail(c, http.StatusForbidden, response.CodeForbidden, "权限不足")
-	case errors.Is(err, common.ErrDatabaseUnavailable):
-		response.Fail(c, http.StatusServiceUnavailable, response.CodeServiceUnavailable, "database is unavailable")
-	default:
-		response.Fail(c, http.StatusInternalServerError, response.CodeInternalError, "internal server error")
-	}
+	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%s", result.Filename))
+	c.Data(http.StatusOK, result.ContentType, result.Data)
 }
 
 // ExportTemplate 下载导入模板，成功返回文件流而不使用 JSON envelope。
@@ -360,19 +286,20 @@ func (h *AlumniHandler) Export(c *gin.Context) {
 //	@Tags		校友导入导出
 //	@Produce	application/octet-stream
 //	@Success	200	{file}		binary			"导入模板文件流"
+//	@Failure	401	{object}	response.Body	"未登录或令牌失效"
+//	@Failure	403	{object}	response.Body	"权限不足"
 //	@Failure	500	{object}	response.Body	"导出模板生成失败"
 //	@Security	BearerAuth
 //	@Router		/admin/alumni/template [get]
 func (h *AlumniHandler) ExportTemplate(c *gin.Context) {
 	result, err := h.alumni.ExportTemplate(c.Request.Context())
-	if err == nil {
-		c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%s", result.Filename))
-		c.Data(http.StatusOK, result.ContentType, result.Data)
+	if err != nil {
+		c.Error(err)
+		respondErrorWith(c, err, exportTemplateErrors)
 		return
 	}
-
-	c.Error(err)
-	response.Fail(c, http.StatusInternalServerError, response.CodeInternalError, "导出模板生成失败")
+	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%s", result.Filename))
+	c.Data(http.StatusOK, result.ContentType, result.Data)
 }
 
 // Import 解析 Excel 文件批量导入校友档案。
@@ -386,7 +313,9 @@ func (h *AlumniHandler) ExportTemplate(c *gin.Context) {
 //	@Param			data_domain_id	formData	integer	false	"目标数据域 ID；不传则使用调用者可用的数据域"
 //	@Success		200				{object}	response.Body{data=dto.AlumniImportResult}
 //	@Failure		400				{object}	response.Body	"未选择文件、文件过大、格式不正确、数据域无效，或超过 20000 条限制"
+//	@Failure		401				{object}	response.Body	"未登录或令牌失效"
 //	@Failure		403				{object}	response.Body	"权限不足"
+//	@Failure		500				{object}	response.Body	"服务器内部错误"
 //	@Failure		503				{object}	response.Body	"数据库或数据域不可用"
 //	@Security		BearerAuth
 //	@Router			/admin/alumni/import [post]
@@ -426,33 +355,11 @@ func (h *AlumniHandler) Import(c *gin.Context) {
 	defer file.Close()
 
 	result, err := h.alumni.Import(c.Request.Context(), *access, dataDomainID, file)
-	if err == nil {
-		response.Success(c, result)
+	if err != nil {
+		respondErrorWith(c, err, importAlumniErrors)
 		return
 	}
-
-	switch {
-	case errors.Is(err, common.ErrPermissionDenied):
-		response.Fail(c, http.StatusForbidden, response.CodeForbidden, "权限不足")
-	case errors.Is(err, common.ErrDataDomainUnavailable):
-		response.Fail(c, http.StatusServiceUnavailable, response.CodeServiceUnavailable, "数据域不可用")
-	case errors.Is(err, common.ErrInvalidDataDomain):
-		response.Fail(c, http.StatusBadRequest, response.CodeBadRequest, "数据域无效")
-	case errors.Is(err, common.ErrDatabaseUnavailable):
-		response.Fail(c, http.StatusServiceUnavailable, response.CodeServiceUnavailable, "database is unavailable")
-	case errors.Is(err, common.ErrImportInvalidHeader):
-		response.Fail(c, http.StatusBadRequest, response.CodeBadRequest, "表头不正确，应使用 15 列通用模板或 16 列含所属领域模板")
-	case errors.Is(err, common.ErrImportNoDataRows):
-		response.Fail(c, http.StatusBadRequest, response.CodeBadRequest, "文件里没有可导入的数据行（只有表头或空白行）")
-	case errors.Is(err, common.ErrImportDomainRequired):
-		response.Fail(c, http.StatusBadRequest, response.CodeBadRequest, "未指定培养类别：请在导入时选择目标培养类别，或使用含“所属领域”列的模板")
-	case errors.Is(err, common.ErrInvalidRequest):
-		response.Fail(c, http.StatusBadRequest, response.CodeBadRequest, "文件格式不正确，请使用导出的模板文件")
-	case errors.Is(err, common.ErrImportRowLimit):
-		response.Fail(c, http.StatusBadRequest, response.CodeBadRequest, "单次最多导入 20000 条数据，请拆分文件后重试")
-	default:
-		response.Fail(c, http.StatusInternalServerError, response.CodeInternalError, "服务器内部错误")
-	}
+	response.Success(c, result)
 }
 
 // Me 返回当前登录校友的本人资料。
@@ -465,6 +372,7 @@ func (h *AlumniHandler) Import(c *gin.Context) {
 //	@Failure		401	{object}	response.Body	"未登录或用户不存在"
 //	@Failure		403	{object}	response.Body	"非校友账号、账号已停用，或当前账号未绑定校友档案"
 //	@Failure		404	{object}	response.Body	"对应校友不存在"
+//	@Failure		500	{object}	response.Body	"服务器内部错误"
 //	@Failure		503	{object}	response.Body	"数据库不可用"
 //	@Security		BearerAuth
 //	@Router			/alumni/me [get]
@@ -476,12 +384,11 @@ func (h *AlumniHandler) Me(c *gin.Context) {
 	}
 
 	result, err := h.alumni.GetMe(c.Request.Context(), *access)
-	if err == nil {
-		response.Success(c, result)
+	if err != nil {
+		respondErrorWith(c, err, selfAlumniErrors)
 		return
 	}
-
-	h.writeMeError(c, err)
+	response.Success(c, result)
 }
 
 // UpdateMe 修改当前登录校友的本人资料。
@@ -493,9 +400,11 @@ func (h *AlumniHandler) Me(c *gin.Context) {
 //	@Produce		json
 //	@Param			request	body		dto.AlumniProfileUpdateRequest	true	"可自行维护的字段"
 //	@Success		200		{object}	response.Body{data=dto.AlumniDetail}
+//	@Failure		400		{object}	response.Body	"参数不正确"
 //	@Failure		401		{object}	response.Body	"未登录或用户不存在"
 //	@Failure		403		{object}	response.Body	"非校友账号、账号已停用，或当前账号未绑定校友档案"
 //	@Failure		404		{object}	response.Body	"对应校友不存在"
+//	@Failure		500		{object}	response.Body	"服务器内部错误"
 //	@Failure		503		{object}	response.Body	"数据库不可用"
 //	@Security		BearerAuth
 //	@Router			/alumni/me [put]
@@ -513,29 +422,9 @@ func (h *AlumniHandler) UpdateMe(c *gin.Context) {
 	}
 
 	result, err := h.alumni.UpdateMe(c.Request.Context(), *access, req)
-	if err == nil {
-		response.Success(c, result)
+	if err != nil {
+		respondErrorWith(c, err, selfAlumniErrors)
 		return
 	}
-
-	h.writeMeError(c, err)
-}
-
-func (h *AlumniHandler) writeMeError(c *gin.Context, err error) {
-	switch {
-	case errors.Is(err, common.ErrUserNotFound):
-		response.Fail(c, http.StatusUnauthorized, response.CodeUnauthorized, "unauthorized")
-	case errors.Is(err, common.ErrAccountDisabled):
-		response.Fail(c, http.StatusForbidden, response.CodeForbidden, "account is disabled")
-	case errors.Is(err, common.ErrPermissionDenied):
-		response.Fail(c, http.StatusForbidden, response.CodeForbidden, "仅校友账号可访问本人资料")
-	case errors.Is(err, common.ErrAlumniProfileUnbound):
-		response.Fail(c, http.StatusForbidden, response.CodeForbidden, "当前账号未绑定校友档案")
-	case errors.Is(err, common.ErrAlumniNotFound):
-		response.Fail(c, http.StatusNotFound, response.CodeNotFound, "对应校友不存在")
-	case errors.Is(err, common.ErrDatabaseUnavailable):
-		response.Fail(c, http.StatusServiceUnavailable, response.CodeServiceUnavailable, "database is unavailable")
-	default:
-		response.Fail(c, http.StatusInternalServerError, response.CodeInternalError, "internal server error")
-	}
+	response.Success(c, result)
 }
