@@ -35,27 +35,19 @@ import { PageHeader } from '../../components/PageHeader';
 import { useAuthStore } from '../../store/authStore';
 import type { DataDomain } from '../../types/auth';
 import type {
-  AlumniEnrollment,
-  AlumniEnrollmentFileGroup,
-  AlumniEnrollmentInput,
-  AlumniFileItem,
   AlumniFileType,
   AlumniImportResult,
   AlumniListItem,
-  AlumniProfile,
-  AlumniProfilePayload,
   AlumniQuery,
   TrainingLevel,
 } from '../../types/alumni';
 import { EXPLICIT_TRAINING_LEVELS, TRAINING_LEVEL_LABELS } from '../../types/alumni';
-import { draftFilesToActivate } from '../../utils/alumniFiles';
-import {
-  domainsForTrainingLevel,
-  isTrainingLevelDomainCode,
-  resolveDomainForLevel,
-} from '../../utils/alumniEnrollment';
+import { domainsForTrainingLevel } from '../../utils/alumniEnrollment';
 import { canManageFiles, canReadSensitive } from '../../utils/access';
 import { genderOptions, industryOptions, trainingModeOptions } from '../../utils/dictionaries';
+import type { AlumniPersonalValues, DraftEnrollment, EditorTab } from './alumniEditor';
+import { enrollmentSummary, levelLabel } from './alumniEditor';
+import { useAlumniEditor } from './useAlumniEditor';
 
 const defaultPageSize = 20;
 const emptyDomains: DataDomain[] = [];
@@ -64,57 +56,6 @@ const FILE_TYPE_LABELS: Record<AlumniFileType, string> = {
   degree_archive: '学位档案',
   academic_record: '学籍档案',
 };
-
-type FieldErrors = Record<string, string>;
-
-interface DraftEnrollment {
-  key: string;
-  id?: number;
-  version?: number;
-  data_domain_id?: number;
-  training_level: TrainingLevel | '';
-  grade: string;
-  class_name?: string;
-  cohort?: string;
-  counselor?: string;
-  mentor?: string;
-  major?: string;
-  training_mode?: string;
-  remark?: string;
-  files: AlumniFileItem[];
-  removedFileIds: number[];
-  uploadedDraftIds: number[];
-  /** 已保存学籍的删除标记：保存全部修改后才真正软删除。 */
-  deleted: boolean;
-}
-
-function levelLabel(level?: string): string {
-  if (level && level in TRAINING_LEVEL_LABELS) {
-    return TRAINING_LEVEL_LABELS[level as TrainingLevel];
-  }
-  return '待核验';
-}
-
-function defaultLevelForDomain(domain?: DataDomain): TrainingLevel {
-  if (domain?.code === 'undergraduate') return 'undergraduate';
-  return 'master';
-}
-
-function enrollmentSummary(enrollment: {
-  training_level: string;
-  grade: string;
-  data_domain_name?: string;
-}): string {
-  return `${enrollment.grade ? `${enrollment.grade}级` : '年级未填'} ${levelLabel(enrollment.training_level)}${
-    enrollment.data_domain_name ? ` · ${enrollment.data_domain_name}` : ''
-  }`;
-}
-
-let draftCounter = 0;
-function newDraftKey(): string {
-  draftCounter += 1;
-  return `new-${Date.now()}-${draftCounter}`;
-}
 
 export function AlumniManagementPage() {
   const user = useAuthStore((state) => state.user);
@@ -134,14 +75,6 @@ export function AlumniManagementPage() {
     keyword: urlKeyword,
   });
   const [loading, setLoading] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [modalOpen, setModalOpen] = useState(false);
-  const [modalLoading, setModalLoading] = useState(false);
-  const [editing, setEditing] = useState<AlumniProfile | null>(null);
-  const [drafts, setDrafts] = useState<DraftEnrollment[]>([]);
-  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
-  const [activeTab, setActiveTab] = useState('personal');
-  const [uploadingKey, setUploadingKey] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [importResult, setImportResult] = useState<AlumniImportResult | null>(null);
   const [importModalOpen, setImportModalOpen] = useState(false);
@@ -187,413 +120,51 @@ export function AlumniManagementPage() {
     });
   }, [searchForm, urlKeyword]);
 
-  const resetEditor = useCallback(() => {
-    setEditing(null);
-    setDrafts([]);
-    setFieldErrors({});
-    setActiveTab('personal');
-    setUploadingKey(null);
+  const { editor, state: editorState } = useAlumniEditor({
+    domains,
+    filesManageable,
+    onSaved: () => loadData(query),
+  });
+
+  useEffect(() => {
+    if (editorState.personalValues) {
+      personalForm.setFieldsValue(editorState.personalValues);
+      return;
+    }
     personalForm.resetFields();
-  }, [personalForm]);
+  }, [editorState.personalValues, personalForm]);
 
-  const buildDraftsFromProfile = useCallback(
-    (profile: AlumniProfile, fileGroups: AlumniEnrollmentFileGroup[]): DraftEnrollment[] => {
-      const filesByEnrollment = new Map<number, AlumniFileItem[]>();
-      fileGroups.forEach((group) => {
-        filesByEnrollment.set(group.enrollment_id, [
-          ...group.degree_archive,
-          ...group.academic_record,
-        ]);
-      });
-      return profile.enrollments.map((enrollment: AlumniEnrollment) => ({
-        key: `existing-${enrollment.id}`,
-        id: enrollment.id,
-        version: enrollment.version,
-        data_domain_id: enrollment.data_domain_id,
-        training_level: enrollment.training_level,
-        grade: enrollment.grade,
-        class_name: enrollment.class_name,
-        cohort: enrollment.cohort,
-        counselor: enrollment.counselor,
-        mentor: enrollment.mentor,
-        major: enrollment.major,
-        training_mode: enrollment.training_mode,
-        remark: enrollment.remark,
-        files: filesByEnrollment.get(enrollment.id) ?? [],
-        removedFileIds: [],
-        uploadedDraftIds: [],
-        deleted: false,
-      }));
-    },
-    [],
-  );
-
-  const openCreateModal = () => {
-    resetEditor();
-    const defaultDomain = domains[0];
-    setDrafts([
-      {
-        key: newDraftKey(),
-        data_domain_id: defaultDomain?.id,
-        training_level: defaultLevelForDomain(defaultDomain),
-        grade: '',
-        files: [],
-        removedFileIds: [],
-        uploadedDraftIds: [],
-        deleted: false,
-      },
-    ]);
-    setModalOpen(true);
-  };
-
-  const cleanupUploadedDrafts = useCallback(
-    async (profileID: number | undefined, currentDrafts: DraftEnrollment[]) => {
-      if (!profileID) return;
-      const pending = currentDrafts.flatMap((draft) =>
-        draft.uploadedDraftIds.map((fileId) => ({ enrollmentId: draft.id, fileId })),
-      );
-      await Promise.all(
-        pending.map(async (item) => {
-          if (!item.enrollmentId) return;
-          try {
-            await alumniApi.deleteDraftFile(profileID, item.enrollmentId, item.fileId);
-          } catch {
-            // 草稿清理失败不应阻止关闭或重新加载，正式附件不受影响。
-          }
-        }),
-      );
-    },
-    [],
-  );
-
-  const openEditModal = useCallback(
-    async (record: AlumniListItem) => {
-      await cleanupUploadedDrafts(editing?.id, drafts);
-      resetEditor();
-      setModalOpen(true);
-      setModalLoading(true);
-      try {
-        const profile = await alumniApi.detail(record.id);
-        let fileGroups: AlumniEnrollmentFileGroup[] = [];
-        if (filesManageable) {
-          const files = await alumniApi.listFiles(record.id, false);
-          fileGroups = files.enrollments ?? [];
-        }
-        setEditing(profile);
-        personalForm.setFieldsValue({
-          name: profile.name,
-          gender: profile.gender,
-          mobile: profile.mobile,
-          email: profile.email,
-          industry: profile.industry,
-          work_unit: profile.work_unit,
-          position: profile.position,
-          mailing_address: profile.mailing_address,
-        });
-        setDrafts(buildDraftsFromProfile(profile, fileGroups));
-      } catch (error) {
-        const err = error as Error;
-        message.error(err.message || '校友详情加载失败');
-        setModalOpen(false);
-      } finally {
-        setModalLoading(false);
-      }
-    },
-    [
-      buildDraftsFromProfile,
-      cleanupUploadedDrafts,
-      drafts,
-      editing?.id,
-      filesManageable,
-      personalForm,
-      resetEditor,
-    ],
-  );
-
-  const closeModal = useCallback(async () => {
-    await cleanupUploadedDrafts(editing?.id, drafts);
-    setModalOpen(false);
-    resetEditor();
-  }, [cleanupUploadedDrafts, drafts, editing?.id, resetEditor]);
-
-  const updateDraft = (key: string, patch: Partial<DraftEnrollment>) => {
-    setDrafts((prev) => prev.map((draft) => (draft.key === key ? { ...draft, ...patch } : draft)));
-    setFieldErrors((prev) => {
-      const next = { ...prev };
-      Object.keys(next).forEach((fieldKey) => {
-        if (fieldKey.startsWith(`${key}.`)) delete next[fieldKey];
-      });
-      return next;
-    });
-  };
-
-  const addEnrollmentDraft = () => {
-    setFieldErrors((prev) => {
-      if (!prev['enrollments.required']) return prev;
-      const next = { ...prev };
-      delete next['enrollments.required'];
-      return next;
-    });
-    const defaultDomain = domains[0];
-    setDrafts((prev) => [
-      ...prev,
-      {
-        key: newDraftKey(),
-        data_domain_id: defaultDomain?.id,
-        training_level: defaultLevelForDomain(defaultDomain),
-        grade: '',
-        files: [],
-        removedFileIds: [],
-        uploadedDraftIds: [],
-        deleted: false,
-      },
-    ]);
-  };
-
-  const removeEnrollmentDraft = (key: string) => {
-    setDrafts((prev) => prev.filter((draft) => draft.key !== key));
-  };
-
-  // 已有学籍只能在保存全部修改后软删除；编辑期间可撤销标记。
-  const toggleEnrollmentDeleted = (key: string, deleted: boolean) => {
-    setDrafts((prev) =>
-      prev.map((draft) =>
-        draft.key === key
-          ? {
-              ...draft,
-              deleted,
-              // 删除学籍时不再处理附件变更，撤销后由管理员重新决定。
-              removedFileIds: deleted ? [] : draft.removedFileIds,
-            }
-          : draft,
-      ),
-    );
-    setFieldErrors((prev) => {
-      const next = { ...prev };
-      Object.keys(next).forEach((fieldKey) => {
-        if (fieldKey.startsWith(`${key}.`)) delete next[fieldKey];
-      });
-      return next;
-    });
-  };
-
-  const handleLevelChange = (draft: DraftEnrollment, level: TrainingLevel) => {
-    const resolved = resolveDomainForLevel(domains, level, draft.data_domain_id);
-    updateDraft(draft.key, { training_level: level, data_domain_id: resolved.domainID });
-    if (resolved.needsChoice) {
-      message.info('该层次对应多个培养类别，请选择正确的类别');
+  const handleReloadAfterTimeout = () => {
+    const editing = editor.getSnapshot().editing;
+    if (editing) {
+      void editor.open({ id: editing.id });
     }
-  };
-
-  const handleUpload = async (draft: DraftEnrollment, fileType: AlumniFileType, file: File) => {
-    if (!editing || !draft.id) {
-      message.info('请先保存该段学籍，再上传档案');
-      return;
-    }
-    setUploadingKey(`${draft.key}-${fileType}`);
-    try {
-      const uploaded = await alumniApi.uploadFile(editing.id, draft.id, fileType, file);
-      setDrafts((prev) =>
-        prev.map((item) =>
-          item.key === draft.key
-            ? {
-                ...item,
-                files: [...item.files, uploaded],
-                uploadedDraftIds: [...item.uploadedDraftIds, uploaded.id],
-              }
-            : item,
-        ),
-      );
-      message.success(`${FILE_TYPE_LABELS[fileType]}已加入草稿，保存全部修改后生效`);
-    } catch (error) {
-      const err = error as Error;
-      message.error(err.message || '文件上传失败');
-    } finally {
-      setUploadingKey(null);
-    }
-  };
-
-  const removeFile = async (draft: DraftEnrollment, file: AlumniFileItem) => {
-    if (!editing || !draft.id) return;
-    if (file.status === 'draft') {
-      try {
-        await alumniApi.deleteDraftFile(editing.id, draft.id, file.id);
-        setDrafts((prev) =>
-          prev.map((item) =>
-            item.key === draft.key
-              ? {
-                  ...item,
-                  files: item.files.filter((candidate) => candidate.id !== file.id),
-                  uploadedDraftIds: item.uploadedDraftIds.filter((id) => id !== file.id),
-                }
-              : item,
-          ),
-        );
-        message.success('草稿文件已删除');
-      } catch (error) {
-        const err = error as Error;
-        message.error(err.message || '草稿文件删除失败');
-      }
-      return;
-    }
-    updateDraft(draft.key, { removedFileIds: [...draft.removedFileIds, file.id] });
-  };
-
-  const undoRemoveFile = (draft: DraftEnrollment, fileId: number) => {
-    updateDraft(draft.key, { removedFileIds: draft.removedFileIds.filter((id) => id !== fileId) });
-  };
-
-  const downloadFile = async (draft: DraftEnrollment, file: AlumniFileItem) => {
-    if (!editing || !draft.id) return;
-    try {
-      await alumniApi.downloadFile(editing.id, draft.id, file.id);
-    } catch (error) {
-      const err = error as Error;
-      message.error(err.message || '下载失败');
-    }
-  };
-
-  const validateAll = (values: Record<string, unknown>): FieldErrors => {
-    const errors: FieldErrors = {};
-    if (!values.name || !String(values.name).trim()) {
-      errors.name = '请输入姓名';
-    }
-    const activeDrafts = drafts.filter((draft) => !draft.deleted);
-    // 编辑已有档案时，前端只看到当前管理员可见的学籍，无法判断是否还有隐藏学籍；
-    // “至少保留一段有效学籍”由服务端按全量有效学籍校验，避免误拦删除最后一段可见学籍的场景。
-    if (!editing && activeDrafts.length === 0) {
-      errors['enrollments.required'] = '至少需要保留一段有效学籍';
-    }
-    activeDrafts.forEach((draft) => {
-      if (!draft.grade.trim()) {
-        errors[`${draft.key}.grade`] = '请输入年级';
-      }
-      if (!draft.data_domain_id) {
-        errors[`${draft.key}.data_domain_id`] = '请选择培养类别';
-      }
-      if (!draft.training_level) {
-        errors[`${draft.key}.training_level`] = '请选择培养层次';
-      } else if (!draft.id && !EXPLICIT_TRAINING_LEVELS.includes(draft.training_level)) {
-        errors[`${draft.key}.training_level`] = '新增学籍需明确选择本科、硕士或博士';
-      } else if (draft.data_domain_id) {
-        const domain = domains.find((item) => item.id === draft.data_domain_id);
-        if (
-          domain &&
-          draft.training_level !== 'unverified' &&
-          !isTrainingLevelDomainCode(draft.training_level, domain.code)
-        ) {
-          errors[`${draft.key}.data_domain_id`] = '培养类别与培养层次不匹配';
-        }
-      }
-    });
-    return errors;
   };
 
   const handleSave = async () => {
-    let values: Record<string, unknown>;
+    let values: AlumniPersonalValues;
     try {
       values = await personalForm.validateFields();
     } catch {
-      setActiveTab('personal');
+      editor.setActiveTab('personal');
       return;
     }
-    const errors = validateAll(values);
-    if (Object.keys(errors).length > 0) {
-      setFieldErrors(errors);
-      setActiveTab('records');
-      message.error('请检查标记的字段后再保存');
+    const outcome = await editor.save(values);
+    if (outcome !== 'conflict') {
       return;
     }
-    setFieldErrors({});
-
-    const enrollments: AlumniEnrollmentInput[] = drafts.map((draft) => {
-      if (draft.deleted) {
-        // 删除只提交明确选中的这一段，其余字段与附件变更留空。
-        return {
-          id: draft.id,
-          version: draft.version,
-          deleted: true,
-          data_domain_id: draft.data_domain_id ?? 0,
-          training_level: draft.training_level || 'unverified',
-          grade: draft.grade,
-        };
-      }
-      return {
-        ...(draft.id ? { id: draft.id } : {}),
-        ...(draft.version ? { version: draft.version } : {}),
-        data_domain_id: draft.data_domain_id as number,
-        training_level: draft.training_level as TrainingLevel,
-        grade: draft.grade.trim(),
-        class_name: draft.class_name,
-        cohort: draft.cohort,
-        counselor: draft.counselor,
-        mentor: draft.mentor,
-        major: draft.major,
-        training_mode: draft.training_mode,
-        remark: draft.remark,
-        activate_file_ids: draftFilesToActivate(draft.files, draft.uploadedDraftIds),
-        remove_file_ids: draft.removedFileIds,
-      };
-    });
-    const payload: AlumniProfilePayload = {
-      ...(editing ? { version: editing.version } : {}),
-      name: String(values.name).trim(),
-      gender: values.gender as string | undefined,
-      mobile: values.mobile as string | undefined,
-      email: values.email as string | undefined,
-      industry: values.industry as string | undefined,
-      work_unit: values.work_unit as string | undefined,
-      position: values.position as string | undefined,
-      mailing_address: values.mailing_address as string | undefined,
-      enrollments,
-    };
-
-    setSaving(true);
-    try {
-      if (editing) {
-        const saved = await alumniApi.update(editing.id, payload);
-        if (saved) {
-          message.success('校友档案已保存');
-        } else {
-          // 删除自己最后可维护的一段后不再拥有该校友，属于保存成功。
-          message.success('修改已保存；该校友已不在你可维护的范围内，已返回列表');
+    Modal.confirm({
+      title: '保存冲突',
+      content: '该校友的数据已被其他管理员修改。请重新加载最新数据，核对后再保存。',
+      okText: '重新加载',
+      cancelText: '取消',
+      onOk: async () => {
+        const editing = editor.getSnapshot().editing;
+        if (editing) {
+          await editor.open({ id: editing.id });
         }
-      } else {
-        await alumniApi.create(payload);
-        message.success('校友档案已新增');
-      }
-      setModalOpen(false);
-      resetEditor();
-      await loadData(query);
-    } catch (error) {
-      const err = error as Error & { status?: number };
-      // 服务端的“至少保留一段有效学籍”也是 409，但应直接提示原因，而不是引导重新加载。
-      const lastEnrollment = /至少保留一段有效学籍/.test(err.message);
-      const conflict =
-        !lastEnrollment && (err.status === 409 || /409|已被其他管理员|重新加载/.test(err.message));
-      if (conflict) {
-        Modal.confirm({
-          title: '保存冲突',
-          content: '该校友的数据已被其他管理员修改。请重新加载最新数据，核对后再保存。',
-          okText: '重新加载',
-          cancelText: '取消',
-          onOk: async () => {
-            if (editing) {
-              await openEditModal({
-                id: editing.id,
-                name: editing.name,
-                version: editing.version,
-                enrollments: [],
-              });
-            }
-          },
-        });
-      } else {
-        message.error(err.message || '保存失败');
-      }
-    } finally {
-      setSaving(false);
-    }
+      },
+    });
   };
 
   const handleRemove = useCallback(
@@ -648,7 +219,7 @@ export function AlumniManagementPage() {
             <Button type="link" size="small" onClick={() => navigate(`/alumni/${record.id}`)}>
               查看
             </Button>
-            <Button type="link" size="small" onClick={() => void openEditModal(record)}>
+            <Button type="link" size="small" onClick={() => void editor.open(record)}>
               编辑
             </Button>
             <Popconfirm
@@ -674,7 +245,7 @@ export function AlumniManagementPage() {
         ),
       },
     ],
-    [handleRemove, navigate, openEditModal, sensitiveReadable],
+    [editor, handleRemove, navigate, sensitiveReadable],
   );
 
   const handleSearch = (values: AlumniQuery) => {
@@ -772,7 +343,7 @@ export function AlumniManagementPage() {
 
   const renderFileSection = (draft: DraftEnrollment, fileType: AlumniFileType) => {
     const files = draft.files.filter((file) => file.file_type === fileType);
-    const uploading = uploadingKey === `${draft.key}-${fileType}`;
+    const uploading = editorState.uploadingKey === `${draft.key}-${fileType}`;
     return (
       <Card
         size="small"
@@ -792,7 +363,7 @@ export function AlumniManagementPage() {
               accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
               showUploadList={false}
               beforeUpload={(file) => {
-                void handleUpload(draft, fileType, file as File);
+                void editor.upload(draft, fileType, file as File);
                 return false;
               }}
               disabled={!draft.id || uploading}
@@ -830,12 +401,12 @@ export function AlumniManagementPage() {
                       type="link"
                       icon={<DownloadOutlined />}
                       disabled={file.status === 'draft' || removed}
-                      onClick={() => void downloadFile(draft, file)}
+                      onClick={() => void editor.download(draft, file)}
                     >
                       下载
                     </Button>
                     {removed ? (
-                      <Button type="link" onClick={() => undoRemoveFile(draft, file.id)}>
+                      <Button type="link" onClick={() => editor.undoRemoveFile(draft, file.id)}>
                         撤销移除
                       </Button>
                     ) : (
@@ -843,7 +414,7 @@ export function AlumniManagementPage() {
                         type="link"
                         danger
                         icon={<DeleteOutlined />}
-                        onClick={() => void removeFile(draft, file)}
+                        onClick={() => void editor.removeFile(draft, file)}
                       >
                         移除
                       </Button>
@@ -893,7 +464,7 @@ export function AlumniManagementPage() {
               <Button
                 type="link"
                 icon={<UndoOutlined />}
-                onClick={() => toggleEnrollmentDeleted(draft.key, false)}
+                onClick={() => editor.toggleEnrollmentDeleted(draft.key, false)}
                 data-testid={`enrollment-undo-delete-${index}`}
               >
                 撤销删除
@@ -904,7 +475,7 @@ export function AlumniManagementPage() {
                 description="保存全部修改后软删除该段学籍；个人身份、账号、其他学籍和附件都会保留。"
                 okText="标记删除"
                 cancelText="取消"
-                onConfirm={() => toggleEnrollmentDeleted(draft.key, true)}
+                onConfirm={() => editor.toggleEnrollmentDeleted(draft.key, true)}
               >
                 <Button
                   type="link"
@@ -917,7 +488,7 @@ export function AlumniManagementPage() {
               </Popconfirm>
             )
           ) : (
-            <Button type="link" danger onClick={() => removeEnrollmentDraft(draft.key)}>
+            <Button type="link" danger onClick={() => editor.removeEnrollment(draft.key)}>
               移除本次新增
             </Button>
           )
@@ -933,16 +504,18 @@ export function AlumniManagementPage() {
           <Form.Item
             label="培养类别"
             required
-            validateStatus={fieldErrors[`${draft.key}.data_domain_id`] ? 'error' : undefined}
+            validateStatus={
+              editorState.fieldErrors[`${draft.key}.data_domain_id`] ? 'error' : undefined
+            }
             help={
-              fieldErrors[`${draft.key}.data_domain_id`] ??
+              editorState.fieldErrors[`${draft.key}.data_domain_id`] ??
               (noDomainForLevel ? '当前权限内没有与所选层次匹配的培养类别' : undefined)
             }
           >
             <Select
               value={draft.data_domain_id}
               disabled={locked}
-              onChange={(value) => updateDraft(draft.key, { data_domain_id: value })}
+              onChange={(value) => editor.updateDraft(draft.key, { data_domain_id: value })}
               options={domainOptions}
               data-testid={`enrollment-domain-${index}`}
             />
@@ -950,13 +523,15 @@ export function AlumniManagementPage() {
           <Form.Item
             label="培养层次"
             required
-            validateStatus={fieldErrors[`${draft.key}.training_level`] ? 'error' : undefined}
-            help={fieldErrors[`${draft.key}.training_level`]}
+            validateStatus={
+              editorState.fieldErrors[`${draft.key}.training_level`] ? 'error' : undefined
+            }
+            help={editorState.fieldErrors[`${draft.key}.training_level`]}
           >
             <Select
               value={draft.training_level || undefined}
               disabled={locked}
-              onChange={(value: TrainingLevel) => handleLevelChange(draft, value)}
+              onChange={(value: TrainingLevel) => editor.changeLevel(draft, value)}
               options={
                 draft.id
                   ? Object.entries(TRAINING_LEVEL_LABELS).map(([value, label]) => ({
@@ -974,14 +549,14 @@ export function AlumniManagementPage() {
           <Form.Item
             label="年级"
             required
-            validateStatus={fieldErrors[`${draft.key}.grade`] ? 'error' : undefined}
-            help={fieldErrors[`${draft.key}.grade`]}
+            validateStatus={editorState.fieldErrors[`${draft.key}.grade`] ? 'error' : undefined}
+            help={editorState.fieldErrors[`${draft.key}.grade`]}
           >
             <Input
               value={draft.grade}
               maxLength={50}
               disabled={locked}
-              onChange={(event) => updateDraft(draft.key, { grade: event.target.value })}
+              onChange={(event) => editor.updateDraft(draft.key, { grade: event.target.value })}
               data-testid={`enrollment-grade-${index}`}
             />
           </Form.Item>
@@ -990,7 +565,9 @@ export function AlumniManagementPage() {
               value={draft.class_name || ''}
               maxLength={100}
               disabled={locked}
-              onChange={(event) => updateDraft(draft.key, { class_name: event.target.value })}
+              onChange={(event) =>
+                editor.updateDraft(draft.key, { class_name: event.target.value })
+              }
             />
           </Form.Item>
           <Form.Item label="届数">
@@ -998,7 +575,7 @@ export function AlumniManagementPage() {
               value={draft.cohort || ''}
               maxLength={50}
               disabled={locked}
-              onChange={(event) => updateDraft(draft.key, { cohort: event.target.value })}
+              onChange={(event) => editor.updateDraft(draft.key, { cohort: event.target.value })}
             />
           </Form.Item>
           <Form.Item label="专业">
@@ -1006,7 +583,7 @@ export function AlumniManagementPage() {
               value={draft.major || ''}
               maxLength={100}
               disabled={locked}
-              onChange={(event) => updateDraft(draft.key, { major: event.target.value })}
+              onChange={(event) => editor.updateDraft(draft.key, { major: event.target.value })}
             />
           </Form.Item>
           <Form.Item label="培养方式">
@@ -1014,7 +591,7 @@ export function AlumniManagementPage() {
               allowClear
               value={draft.training_mode}
               disabled={locked}
-              onChange={(value) => updateDraft(draft.key, { training_mode: value })}
+              onChange={(value) => editor.updateDraft(draft.key, { training_mode: value })}
               options={trainingModeOptions.map((value) => ({ label: value, value }))}
             />
           </Form.Item>
@@ -1023,7 +600,7 @@ export function AlumniManagementPage() {
               value={draft.counselor || ''}
               maxLength={100}
               disabled={locked}
-              onChange={(event) => updateDraft(draft.key, { counselor: event.target.value })}
+              onChange={(event) => editor.updateDraft(draft.key, { counselor: event.target.value })}
             />
           </Form.Item>
           <Form.Item label="导师">
@@ -1031,7 +608,7 @@ export function AlumniManagementPage() {
               value={draft.mentor || ''}
               maxLength={100}
               disabled={locked}
-              onChange={(event) => updateDraft(draft.key, { mentor: event.target.value })}
+              onChange={(event) => editor.updateDraft(draft.key, { mentor: event.target.value })}
             />
           </Form.Item>
         </div>
@@ -1040,7 +617,7 @@ export function AlumniManagementPage() {
             rows={2}
             value={draft.remark || ''}
             disabled={locked}
-            onChange={(event) => updateDraft(draft.key, { remark: event.target.value })}
+            onChange={(event) => editor.updateDraft(draft.key, { remark: event.target.value })}
           />
         </Form.Item>
         {filesManageable && !locked ? (
@@ -1065,7 +642,7 @@ export function AlumniManagementPage() {
         title="校友管理"
         description="管理员维护可管理范围内的个人主档案与多段学籍"
         extra={
-          <Button type="primary" icon={<PlusOutlined />} onClick={openCreateModal}>
+          <Button type="primary" icon={<PlusOutlined />} onClick={() => void editor.create()}>
             新增校友
           </Button>
         }
@@ -1164,19 +741,41 @@ export function AlumniManagementPage() {
         />
       </Card>
       <Modal
-        title={editing ? '编辑校友' : '新增校友'}
-        open={modalOpen}
-        onCancel={() => void closeModal()}
+        title={editorState.editing ? '编辑校友' : '新增校友'}
+        open={editorState.modalOpen}
+        onCancel={() => void editor.discard()}
         onOk={() => void handleSave()}
         okText="保存全部修改"
         cancelText="取消"
-        confirmLoading={saving}
+        confirmLoading={editorState.saving}
+        okButtonProps={{ disabled: editorState.needsVerification }}
         width={980}
         destroyOnClose
         maskClosable={false}
       >
-        <Spin spinning={modalLoading}>
-          {Object.keys(fieldErrors).length > 0 && (
+        <Spin spinning={editorState.loading}>
+          {editorState.needsVerification ? (
+            <Alert
+              type="warning"
+              showIcon
+              message="上次保存结果未确认"
+              description={
+                editorState.editing
+                  ? '保存请求超时，服务端可能已经提交。请重新加载核对后再保存，避免重复提交。'
+                  : '保存请求超时，服务端可能已经建档。请先关闭并到列表核对，确认不存在后再重新新增。'
+              }
+              action={
+                editorState.editing ? (
+                  <Button size="small" onClick={handleReloadAfterTimeout}>
+                    重新加载
+                  </Button>
+                ) : null
+              }
+              style={{ marginBottom: 12 }}
+              data-testid="alumni-save-uncertain"
+            />
+          ) : null}
+          {Object.keys(editorState.fieldErrors).length > 0 && (
             <Alert
               type="error"
               showIcon
@@ -1186,8 +785,8 @@ export function AlumniManagementPage() {
             />
           )}
           <Tabs
-            activeKey={activeTab}
-            onChange={setActiveTab}
+            activeKey={editorState.activeTab}
+            onChange={(key) => editor.setActiveTab(key as EditorTab)}
             items={[
               {
                 key: 'personal',
@@ -1198,8 +797,8 @@ export function AlumniManagementPage() {
                       label="姓名"
                       name="name"
                       rules={[{ required: true, message: '请输入姓名' }]}
-                      validateStatus={fieldErrors.name ? 'error' : undefined}
-                      help={fieldErrors.name}
+                      validateStatus={editorState.fieldErrors.name ? 'error' : undefined}
+                      help={editorState.fieldErrors.name}
                     >
                       <Input data-testid="alumni-name-input" maxLength={100} />
                     </Form.Item>
@@ -1255,19 +854,19 @@ export function AlumniManagementPage() {
                 label: '学籍与档案',
                 children: (
                   <div className="enrollment-editor-list">
-                    {fieldErrors['enrollments.required'] ? (
+                    {editorState.fieldErrors['enrollments.required'] ? (
                       <Alert
                         type="error"
                         showIcon
-                        message={fieldErrors['enrollments.required']}
+                        message={editorState.fieldErrors['enrollments.required']}
                         data-testid="enrollment-required-error"
                       />
                     ) : null}
-                    {drafts.map((draft, index) => renderEnrollmentEditor(draft, index))}
+                    {editorState.drafts.map((draft, index) => renderEnrollmentEditor(draft, index))}
                     <Button
                       type="dashed"
                       icon={<PlusOutlined />}
-                      onClick={addEnrollmentDraft}
+                      onClick={() => editor.addEnrollment()}
                       block
                     >
                       添加一段学籍
