@@ -38,6 +38,16 @@
 - 修改前端路由、权限、API 类型或构建配置时补 Vitest 测试。
 - 新功能覆盖正常路径、关键边界和失败路径；缺陷修复必须有回归测试；权限、个人信息和数据域改动必须覆盖未登录、越权和跨域访问。
 - 影响联调流程时用 `docker compose up --build` 验证；涉及登录、路由权限、校友管理或附件上传下载删除时运行 `make e2e`。
+- 本地并行执行 `make e2e` 不需要手动指定 `E2E_*`：脚本按工作树路径派生唯一 Compose 项目与端口；显式覆盖仍可用。
+
+## 规则与执行
+
+| 规则 | 由什么执行 |
+| --- | --- |
+| 受保护接口必须在 Swagger 中声明 401 | `server/internal/docs/spec_test.go` 的 `TestSpecRequiresUnauthorizedResponseForProtectedRoutes` |
+| 本地并行 E2E 必须使用独立 Compose 项目与端口 | `web/scripts/e2e-config.mjs` 默认按工作树派生；`make test-e2e-config` |
+| PR 必须关联 Issue | `.github/scripts/check-linked-issue.sh` |
+| 提交标题必须符合 `type(scope): 描述` | `.github/scripts/check-commit-messages.sh` |
 
 ## 工作注意事项
 
