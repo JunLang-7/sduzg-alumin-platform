@@ -182,6 +182,53 @@ func assertOperationsMatch(t *testing.T, engine *gin.Engine, allowedMissing map[
 	}
 }
 
+// publicPaths 是无需登录即可访问的接口；其余接口都必须声明 401。
+var publicPaths = map[string]bool{
+	"/api/v1/health/live":           true,
+	"/api/v1/health/ready":          true,
+	"/api/v1/auth/login":            true,
+	"/api/v1/auth/setup-password":   true,
+	"/api/v1/auth/verify-code/send": true,
+}
+
+// TestSpecRequiresUnauthorizedResponseForProtectedRoutes 保证受保护接口在 Swagger 中声明 401。
+// 路由组鉴权与注解分处两处，漏写 401 时调用方无法从规范判断接口是否需要登录。
+func TestSpecRequiresUnauthorizedResponseForProtectedRoutes(t *testing.T) {
+	spec := generateSpec(t)
+
+	var parsed struct {
+		BasePath string `json:"basePath"`
+		Paths    map[string]map[string]struct {
+			Responses map[string]json.RawMessage `json:"responses"`
+		} `json:"paths"`
+	}
+	if err := json.Unmarshal(spec, &parsed); err != nil {
+		t.Fatalf("解析接口规范失败：%v", err)
+	}
+
+	var missing []string
+	for path, item := range parsed.Paths {
+		fullPath := parsed.BasePath + path
+		if publicPaths[fullPath] {
+			continue
+		}
+		for method, operation := range item {
+			switch strings.ToUpper(method) {
+			case "GET", "POST", "PUT", "DELETE", "PATCH":
+			default:
+				continue
+			}
+			if _, ok := operation.Responses["401"]; !ok {
+				missing = append(missing, strings.ToUpper(method)+" "+fullPath)
+			}
+		}
+	}
+	if len(missing) > 0 {
+		sort.Strings(missing)
+		t.Errorf("以下受保护接口缺少 401 注解；请在 handler 上补 @Failure 401：\n  %s", strings.Join(missing, "\n  "))
+	}
+}
+
 // TestSpecCoversEveryRoute 保证路由注册与接口注解双向一致。
 // 新增或修改路由却没有同步注解时，此测试失败并指出具体的 METHOD + 路径。
 func TestSpecCoversEveryRoute(t *testing.T) {

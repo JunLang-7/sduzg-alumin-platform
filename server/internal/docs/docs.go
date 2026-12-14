@@ -2077,6 +2077,12 @@ const docTemplate = `{
                             ]
                         }
                     },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
@@ -4730,6 +4736,12 @@ const docTemplate = `{
                                     }
                                 }
                             ]
+                        }
+                    },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
                         }
                     },
                     "403": {
