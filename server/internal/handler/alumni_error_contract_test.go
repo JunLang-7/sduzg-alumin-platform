@@ -190,7 +190,7 @@ func TestAlumniImportErrorContract(t *testing.T) {
 			content:  "foo,bar\n1,2\n",
 			status:   http.StatusBadRequest,
 			code:     40000,
-			message:  "表头不正确，应使用 15 列通用模板或 16 列含所属领域模板",
+			message:  "表头不正确，应使用当前 17 列模板；15 列通用模板和 16 列含所属领域历史模板仍可导入",
 		},
 	}
 	for _, tc := range cases {
