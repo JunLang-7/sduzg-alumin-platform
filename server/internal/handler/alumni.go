@@ -286,6 +286,8 @@ func (h *AlumniHandler) Export(c *gin.Context) {
 //	@Tags		校友导入导出
 //	@Produce	application/octet-stream
 //	@Success	200	{file}		binary			"导入模板文件流"
+//	@Failure	401	{object}	response.Body	"未登录或令牌失效"
+//	@Failure	403	{object}	response.Body	"权限不足"
 //	@Failure	500	{object}	response.Body	"导出模板生成失败"
 //	@Security	BearerAuth
 //	@Router		/admin/alumni/template [get]
