@@ -173,6 +173,7 @@ func (h *AdminHandler) ReplaceAccess(c *gin.Context) {
 //	@Tags			管理员账号与授权
 //	@Produce		json
 //	@Success		200	{object}	response.Body{data=[]dto.AdminDataDomain}
+//	@Failure		401	{object}	response.Body	"未登录或令牌失效"
 //	@Failure		403	{object}	response.Body	"非超级管理员"
 //	@Failure		500	{object}	response.Body	"服务器内部错误"
 //	@Failure		503	{object}	response.Body	"数据库不可用"

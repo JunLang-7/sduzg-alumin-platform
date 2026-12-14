@@ -1,4 +1,4 @@
-.PHONY: all help gendb swagger swagger-tool fmt fmt-check lint test test-backend test-frontend build docs-check check e2e
+.PHONY: all help gendb swagger swagger-tool fmt fmt-check lint test test-backend test-frontend test-e2e-config build docs-check check e2e
 
 all: check ## 等同 check
 
@@ -34,13 +34,16 @@ lint: ## 执行 Go vet 与前端 ESLint
 	@cd server && go vet ./...
 	@cd web && npm run lint
 
-test: test-backend test-frontend ## 执行后端和前端测试
+test: test-backend test-frontend test-e2e-config ## 执行后端、前端与 E2E 配置测试
 
 test-backend: ## 执行后端 race 测试
 	@cd server && go test -race -count=1 ./...
 
 test-frontend: ## 执行前端 Vitest
 	@cd web && npm run test
+
+test-e2e-config: ## 校验 E2E 按工作树隔离项目与端口
+	@node --test web/scripts/e2e-config.node-test.mjs
 
 build: ## 构建 API 和 Web
 	@cd server && mkdir -p tmp && go build -o ./tmp/api ./cmd/api

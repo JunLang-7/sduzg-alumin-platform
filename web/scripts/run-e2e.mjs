@@ -5,12 +5,15 @@ import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 
+import { resolveE2EConfig } from './e2e-config.mjs';
+
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const webDir = resolve(scriptDir, '..');
 const projectRoot = resolve(webDir, '..');
-const projectName = process.env.E2E_COMPOSE_PROJECT || 'sdu-alumni-e2e';
-const webPort = process.env.E2E_WEB_PORT || '18081';
-const apiPort = process.env.E2E_API_PORT || '18080';
+const e2eConfig = resolveE2EConfig(process.env, projectRoot);
+const projectName = e2eConfig.projectName;
+const webPort = e2eConfig.webPort;
+const apiPort = e2eConfig.apiPort;
 const resultDir = resolve(webDir, 'test-results');
 const isWindows = process.platform === 'win32';
 const dockerCommand = isWindows ? 'docker.exe' : 'docker';
@@ -27,8 +30,8 @@ const composeEnv = {
   PATH: dockerPath,
   MYSQL_ROOT_PASSWORD: process.env.E2E_MYSQL_ROOT_PASSWORD || 'e2e-root-password',
   MYSQL_PASSWORD: process.env.E2E_MYSQL_PASSWORD || 'e2e-db-password',
-  MYSQL_HOST_PORT: process.env.E2E_MYSQL_PORT || '13307',
-  REDIS_HOST_PORT: process.env.E2E_REDIS_PORT || '16379',
+  MYSQL_HOST_PORT: e2eConfig.mysqlPort,
+  REDIS_HOST_PORT: e2eConfig.redisPort,
   API_HOST_PORT: apiPort,
   WEB_HOST_PORT: webPort,
   // E2E 套件在一分钟内会多次登录，会与登录限流（RATE_LIMIT_AUTH_RPM）冲突；
@@ -36,8 +39,8 @@ const composeEnv = {
   RATE_LIMIT_ENABLED: 'false',
   // 生产模式下 API 要求强 JWT 密钥；E2E 每次随机生成，不写死可复用密钥。
   AUTH_JWT_SECRET: randomBytes(32).toString('hex'),
-  MINIO_API_HOST_PORT: process.env.E2E_MINIO_API_PORT || '19000',
-  MINIO_CONSOLE_HOST_PORT: process.env.E2E_MINIO_CONSOLE_PORT || '19001',
+  MINIO_API_HOST_PORT: e2eConfig.minioApiPort,
+  MINIO_CONSOLE_HOST_PORT: e2eConfig.minioConsolePort,
   MINIO_ROOT_USER: process.env.E2E_MINIO_ACCESS_KEY || 'e2e-minio-admin',
   MINIO_ROOT_PASSWORD: process.env.E2E_MINIO_SECRET_KEY || 'e2e-minio-password',
 };

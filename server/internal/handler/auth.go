@@ -56,6 +56,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 //	@Tags		认证与账号
 //	@Produce	json
 //	@Success	200	{object}	response.Body{data=dto.LogoutResult}
+//	@Failure	401	{object}	response.Body	"未登录或令牌失效"
 //	@Failure	500	{object}	response.Body
 //	@Security	BearerAuth
 //	@Router		/auth/logout [post]
