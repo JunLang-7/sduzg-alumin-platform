@@ -39,7 +39,7 @@ func expectedErrorTable() []errorTableExpectation {
 		{common.ErrInvalidTrainingLevel, http.StatusBadRequest, response.CodeBadRequest, "培养层次无效"},
 		{common.ErrEnrollmentCategoryMismatch, http.StatusBadRequest, response.CodeBadRequest, "培养层次与培养类别不匹配"},
 		{common.ErrInvalidDataDomain, http.StatusBadRequest, response.CodeBadRequest, "数据域无效"},
-		{common.ErrImportInvalidHeader, http.StatusBadRequest, response.CodeBadRequest, "表头不正确，应使用 15 列通用模板或 16 列含所属领域模板"},
+		{common.ErrImportInvalidHeader, http.StatusBadRequest, response.CodeBadRequest, "表头不正确，应使用当前 17 列模板；15 列通用模板和 16 列含所属领域历史模板仍可导入"},
 		{common.ErrImportNoDataRows, http.StatusBadRequest, response.CodeBadRequest, "文件里没有可导入的数据行（只有表头或空白行）"},
 		{common.ErrImportDomainRequired, http.StatusBadRequest, response.CodeBadRequest, "未指定培养类别：请在导入时选择目标培养类别，或使用含“所属领域”列的模板"},
 		{common.ErrImportRowLimit, http.StatusBadRequest, response.CodeBadRequest, "单次最多导入 20000 条数据，请拆分文件后重试"},
