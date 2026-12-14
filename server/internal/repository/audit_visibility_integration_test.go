@@ -77,13 +77,14 @@ func TestAuditCrossDomainCorrectionRequiresBothSides(t *testing.T) {
 		ctx := context.Background()
 		listFor := func(scope visibility.Scope) []uint64 {
 			items, total, err := repo.List(ctx, do.AuditQuery{
-				Page: common.PageQuery{Page: 1, PageSize: 50},
+				// 集成测试与其他包共用一个数据库，可能会有额外日志，取最大页避免漏掉种子事件。
+				Page: common.PageQuery{Page: 1, PageSize: common.MaxPageSize},
 			}, scope)
 			if err != nil {
 				t.Fatalf("list audit for scope %+v: %v", scope, err)
 			}
-			if int(total) != len(items) {
-				t.Fatalf("total %d != items %d", total, len(items))
+			if total < int64(len(items)) {
+				t.Fatalf("total %d < items %d", total, len(items))
 			}
 			ids := make([]uint64, 0, len(items))
 			for _, item := range items {
@@ -100,6 +101,14 @@ func TestAuditCrossDomainCorrectionRequiresBothSides(t *testing.T) {
 				}
 			}
 			return false
+		}
+		containsAll := func(ids []uint64, targets ...uint64) bool {
+			for _, target := range targets {
+				if !contains(ids, target) {
+					return false
+				}
+			}
+			return true
 		}
 
 		academicScope := visibility.Of([]uint64{academic.ID})
@@ -124,8 +133,9 @@ func TestAuditCrossDomainCorrectionRequiresBothSides(t *testing.T) {
 		if ids := listFor(visibility.None()); len(ids) != 0 {
 			t.Errorf("admin without visible domains must get an empty history: %v", ids)
 		}
-		if ids := listFor(visibility.All()); len(ids) != len(logs) {
-			t.Errorf("super admin should read every event, got %v: %v", len(ids), ids)
+		// 同库还有其他包写入的日志，只要求超管能看到本用例的三条种子事件。
+		if ids := listFor(visibility.All()); !containsAll(ids, logs[0].ID, logs[1].ID, logs[2].ID) {
+			t.Errorf("super admin should read every seeded event, got %v", ids)
 		}
 
 		// 详情接口复用同一过滤条件，同样不能返回单侧不可见的更正事件。
