@@ -4,11 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/csv"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -24,9 +22,6 @@ import (
 
 // maxImportDataRows 是单次导入允许的数据行上限，不含表头。
 const maxImportDataRows = 20000
-
-// maxAuditBatchRecords 限制导入审计保存的档案快照数。档案关联与实际总数独立保存。
-const maxAuditBatchRecords = 200
 
 type parsedImportRow struct {
 	rowNum     int
@@ -263,23 +258,20 @@ func (s *AlumniService) Import(ctx context.Context, operator common.AccessContex
 	for _, input := range inputs {
 		result.Success += len(input.Enrollments)
 	}
-	auditMetadata := s.importAuditMetadata(ctx, inputs, result)
+	auditChangeSet := newImportAuditChangeSet(inputs, result)
 	if len(inputs) == 0 {
 		// 所有行均被跳过时没有档案写入，审计失败只记录告警并返回逐行结果。
-		if s.opLogger != nil {
-			audit, err := buildImportAudit(operator, nil, nil, auditMetadata)
-			if err == nil {
-				err = s.opLogger.Write(ctx, audit)
-			}
-			if err != nil {
-				logger.Warn("failed to write import audit", zap.Uint64("operator_id", operator.UserID), zap.Error(err))
-			}
-		}
+		s.auditTrail().Record(ctx, operator, auditChangeSet)
 		return result, nil
 	}
 
+	trail := s.auditTrail()
 	_, err = s.alumni.BatchCreate(ctx, inputs, operator.UserID, func(createdIDs []uint64) (*model.OperationLog, error) {
-		return buildImportAudit(operator, inputs, createdIDs, auditMetadata)
+		auditChangeSet, buildErr := auditChangeSet.WithCreatedProfileIDs(createdIDs)
+		if buildErr != nil {
+			return nil, buildErr
+		}
+		return trail.ImportLog(ctx, operator, auditChangeSet)
 	})
 	if err != nil {
 		logger.Error("failed to batch create alumni", zap.Uint64("operator_id", operator.UserID), zap.Error(err))
@@ -488,153 +480,4 @@ func alumniImportDedupKey(parsed parsedImportRow) do.AlumniDedupKey {
 		ClassName:    stringOrEmpty(parsed.enrollment.ClassName),
 		Cohort:       stringOrEmpty(parsed.enrollment.Cohort),
 	}
-}
-
-type importAuditDetail struct {
-	SchemaVersion               int                `json:"schema_version"`
-	TargetName                  string             `json:"target_name,omitempty"`
-	TargetMeta                  string             `json:"target_meta,omitempty"`
-	ManagementScope             string             `json:"management_scope,omitempty"`
-	Source                      string             `json:"source,omitempty"`
-	Reason                      string             `json:"reason,omitempty"`
-	Status                      string             `json:"status,omitempty"`
-	DataDomainIDs               []uint64           `json:"data_domain_ids,omitempty"`
-	Total                       int                `json:"total"`
-	Success                     int                `json:"success"`
-	Failed                      int                `json:"failed"`
-	SensitiveFieldsIncluded     bool               `json:"sensitive_fields_included"`
-	BatchImportFields           []auditBatchField  `json:"batch_import_fields,omitempty"`
-	BatchMemberDomains          map[uint64]uint64  `json:"batch_member_domains,omitempty"`
-	BatchCreatedAlumni          []auditBatchRecord `json:"batch_created_alumni,omitempty"`
-	BatchCreatedAlumniTotal     int                `json:"batch_created_alumni_total,omitempty"`
-	BatchCreatedAlumniTruncated bool               `json:"batch_created_alumni_truncated,omitempty"`
-	BatchHiddenSensitiveCount   int                `json:"batch_hidden_sensitive_count,omitempty"`
-}
-
-func (s *AlumniService) importAuditMetadata(ctx context.Context, inputs []do.AlumniCreateInput, result *dto.AlumniImportResult) importAuditDetail {
-	domainSet := make(map[uint64]struct{})
-	sensitiveFieldsIncluded := false
-	for _, input := range inputs {
-		if personalContainsSensitiveFields(input.Personal) {
-			sensitiveFieldsIncluded = true
-		}
-		for _, enrollment := range input.Enrollments {
-			domainSet[enrollment.DataDomainID] = struct{}{}
-		}
-	}
-	domainIDs := make([]uint64, 0, len(domainSet))
-	for domainID := range domainSet {
-		domainIDs = append(domainIDs, domainID)
-	}
-	sort.Slice(domainIDs, func(i, j int) bool { return domainIDs[i] < domainIDs[j] })
-
-	// 管理范围名称按本次实际导入的学籍数据域生成，保持历史文案一致；
-	// 授权校验仍由调用方基于请求 Scope 完成。
-	return importAuditDetail{
-		SchemaVersion:             1,
-		DataDomainIDs:             domainIDs,
-		Total:                     result.Total,
-		Success:                   result.Success,
-		Failed:                    result.Total - result.Success,
-		SensitiveFieldsIncluded:   sensitiveFieldsIncluded,
-		TargetName:                "校友档案批量导入",
-		TargetMeta:                fmt.Sprintf("%d 条校友档案", result.Success),
-		ManagementScope:           s.auditManagementScope(ctx, visibility.Of(domainIDs)),
-		Source:                    "admin_import",
-		Reason:                    "导入校友档案",
-		Status:                    "applied",
-		BatchImportFields:         auditBatchFields(),
-		BatchHiddenSensitiveCount: len(auditBatchSensitiveFields),
-	}
-}
-
-// buildImportAudit 保存完整的档案关联及限量的公开字段快照。
-func buildImportAudit(operator common.AccessContext, inputs []do.AlumniCreateInput, createdIDs []uint64, detail importAuditDetail) (*model.OperationLog, error) {
-	if len(createdIDs) != len(inputs) {
-		return nil, fmt.Errorf("import audit: got %d profile IDs for %d rows", len(createdIDs), len(inputs))
-	}
-	memberDomains := make(map[uint64]uint64, len(createdIDs))
-	batchRecords := make([]auditBatchRecord, 0, min(len(createdIDs), maxAuditBatchRecords))
-	for i, id := range createdIDs {
-		if id == 0 {
-			return nil, fmt.Errorf("import audit: missing profile ID for row %d", i+1)
-		}
-		input := inputs[i]
-		if len(input.Enrollments) != 1 {
-			return nil, fmt.Errorf("import audit: row %d has %d enrollments, want 1", i+1, len(input.Enrollments))
-		}
-		enrollment := input.Enrollments[0]
-		// 关联保存全部成功档案，独立于快照上限。
-		memberDomains[id] = enrollment.DataDomainID
-		if len(batchRecords) >= maxAuditBatchRecords {
-			continue
-		}
-		values := map[string]string{"name": input.Personal.Name}
-		values["grade"] = enrollment.Grade
-		values["training_level"] = TrainingLevelLabel(enrollment.TrainingLevel)
-		values["class_name"] = stringOrEmpty(enrollment.ClassName)
-		values["major"] = stringOrEmpty(enrollment.Major)
-		values["training_mode"] = stringOrEmpty(enrollment.TrainingMode)
-		meta := enrollment.Grade
-		if name := stringOrEmpty(enrollment.Major); name != "" {
-			meta += " · " + name
-		}
-		batchRecords = append(batchRecords, auditBatchRecord{
-			ID:          id,
-			Name:        input.Personal.Name,
-			TargetMeta:  meta,
-			FieldValues: values,
-		})
-	}
-
-	detail.BatchMemberDomains = memberDomains
-	detail.BatchCreatedAlumni = batchRecords
-	detail.BatchCreatedAlumniTotal = len(createdIDs)
-	detail.BatchCreatedAlumniTruncated = len(createdIDs) > len(batchRecords)
-	encoded, err := json.Marshal(detail)
-	if err != nil {
-		return nil, fmt.Errorf("marshal import audit: %w", err)
-	}
-	detailText := string(encoded)
-	return &model.OperationLog{
-		OperatorID:   operator.UserID,
-		OperatorRole: operator.Role,
-		Action:       AuditActionImport,
-		TargetType:   auditTargetBatch,
-		Detail:       &detailText,
-	}, nil
-}
-
-// auditManagementScope 把统一的数据域范围渲染为审计明细里的管理范围名称。
-// 范围本身仍由 visibility.Scope 决定，这里只负责 ID 到名称的映射；
-// 无可见域、范围不受限或名称缺失时沿用默认文案。
-func (s *AlumniService) auditManagementScope(ctx context.Context, scope visibility.Scope) string {
-	filterKind, domainIDs := scope.Filter()
-	if filterKind != visibility.FilterSet || s.dataDomains == nil {
-		return defaultAuditScope
-	}
-	domains, err := s.dataDomains.ListActiveDataDomains(ctx)
-	if err != nil {
-		return defaultAuditScope
-	}
-	// Scope 只负责成员判断；名称按数据域配置的展示顺序拼接，避免同一组域
-	// 因 ID 顺序与展示顺序不同而存出两种文案，破坏历史筛选的精确匹配。
-	wanted := make(map[uint64]struct{}, len(domainIDs))
-	for _, id := range domainIDs {
-		wanted[id] = struct{}{}
-	}
-	names := make([]string, 0, len(domainIDs))
-	for _, domain := range domains {
-		if domain == nil {
-			continue
-		}
-		if _, ok := wanted[domain.ID]; !ok || domain.Name == "" {
-			continue
-		}
-		names = append(names, domain.Name)
-	}
-	if len(names) == 0 {
-		return defaultAuditScope
-	}
-	return strings.Join(names, "、")
 }

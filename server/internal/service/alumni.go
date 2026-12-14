@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"sort"
-	"strings"
 
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/cache"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/common"
@@ -83,6 +82,11 @@ func (s *AlumniService) WithAuditWriter(writer AuditEventWriter) *AlumniService 
 func (s *AlumniService) WithAuditUserStore(users repository.UserStore) *AlumniService {
 	s.users = users
 	return s
+}
+
+// auditTrail 用当前服务依赖组装审计写入器；标签与范围解析都在审计层完成。
+func (s *AlumniService) auditTrail() *AuditTrail {
+	return NewAuditTrail(s.auditWriter, s.opLogger, s.users, s.dataDomains)
 }
 
 func personalContainsSensitiveFields(profile do.AlumniPersonalInput) bool {
@@ -298,7 +302,7 @@ func (s *AlumniService) Create(ctx context.Context, operator common.AccessContex
 	}
 
 	domainNames, _ := s.domainNameMap(ctx)
-	s.writeCreateAudits(ctx, operator, record, domainNames)
+	s.writeCreateAudits(ctx, operator, record)
 
 	if s.countCache != nil {
 		_ = s.countCache.IncrBy(ctx, 1)
@@ -310,17 +314,28 @@ func (s *AlumniService) Create(ctx context.Context, operator common.AccessContex
 	return detail, nil
 }
 
-func (s *AlumniService) writeCreateAudits(ctx context.Context, operator common.AccessContext, record *do.AlumniRecord, domainNames map[uint64]string) {
-	if record == nil || s.auditWriter == nil || s.users == nil {
+func (s *AlumniService) writeCreateAudits(ctx context.Context, operator common.AccessContext, record *do.AlumniRecord) {
+	trail := s.auditTrail()
+	if record == nil || !trail.Enabled() {
 		return
 	}
-	domainIDs := enrollmentDomainIDs(record.Enrollments)
-	writeProfileAudit(ctx, s.auditWriter, s.users, operator.UserID, AuditActionCreate, "admin",
-		"管理员新增校友档案", defaultAuditScope, domainIDs, nil, record.Profile)
+	trail.Record(ctx, operator, AuditChangeSet{
+		Action:  AuditActionCreate,
+		Source:  "admin",
+		Reason:  "管理员新增校友档案",
+		Profile: &AuditProfileChange{After: record.Profile, Domains: enrollmentDomainIDs(record.Enrollments)},
+	})
 	for _, enrollment := range record.Enrollments {
-		writeEnrollmentAudit(ctx, s.auditWriter, s.users, operator.UserID, AuditActionCreate, "admin",
-			"管理员新增学籍", domainNames[enrollment.DataDomainID], record.Profile.ID, record.Profile.Name,
-			enrollmentLabel(enrollment, domainNames), enrollment.DataDomainID, domainNames, nil, enrollment)
+		trail.Record(ctx, operator, AuditChangeSet{
+			Action: AuditActionCreate,
+			Source: "admin",
+			Reason: "管理员新增学籍",
+			Enrollment: &AuditEnrollmentChange{
+				AlumniID:   record.Profile.ID,
+				AlumniName: record.Profile.Name,
+				After:      enrollment,
+			},
+		})
 	}
 }
 
@@ -408,7 +423,7 @@ func (s *AlumniService) Update(ctx context.Context, operator common.AccessContex
 	}
 
 	domainNames, _ := s.domainNameMap(ctx)
-	s.writeUpdateAudits(ctx, operator, id, before, result, accessible, input.Enrollments, domainNames)
+	s.writeUpdateAudits(ctx, operator, id, before, result, accessible, input.Enrollments)
 
 	if s.exportCache != nil {
 		_ = s.exportCache.Invalidate(ctx)
@@ -450,27 +465,46 @@ func (s *AlumniService) writeUpdateAudits(
 	result *do.AlumniSaveResult,
 	accessible map[uint64]*model.AlumniEnrollment,
 	inputs []do.AlumniEnrollmentInput,
-	domainNames map[uint64]string,
 ) {
-	if s.auditWriter == nil || s.users == nil || before == nil || result == nil || result.Record == nil {
+	trail := s.auditTrail()
+	if before == nil || result == nil || result.Record == nil || !trail.Enabled() {
 		return
 	}
 	after := result.Record
-	writeProfileAudit(ctx, s.auditWriter, s.users, operator.UserID, AuditActionUpdate, "admin",
-		"管理员修改个人信息", defaultAuditScope, enrollmentDomainIDs(after.Enrollments),
-		before.Profile, after.Profile)
+	trail.Record(ctx, operator, AuditChangeSet{
+		Action:  AuditActionUpdate,
+		Source:  "admin",
+		Reason:  "管理员修改个人信息",
+		Profile: &AuditProfileChange{Before: before.Profile, After: after.Profile, Domains: enrollmentDomainIDs(after.Enrollments)},
+	})
 
 	for _, enrollment := range after.Enrollments {
 		previous := accessible[enrollment.ID]
 		if previous == nil {
-			writeEnrollmentAudit(ctx, s.auditWriter, s.users, operator.UserID, AuditActionCreate, "admin",
-				"管理员新增学籍", domainNames[enrollment.DataDomainID], alumniID, after.Profile.Name,
-				enrollmentLabel(enrollment, domainNames), enrollment.DataDomainID, domainNames, nil, enrollment)
+			trail.Record(ctx, operator, AuditChangeSet{
+				Action: AuditActionCreate,
+				Source: "admin",
+				Reason: "管理员新增学籍",
+				Enrollment: &AuditEnrollmentChange{
+					AlumniID:   alumniID,
+					AlumniName: after.Profile.Name,
+					After:      enrollment,
+				},
+			})
 			continue
 		}
-		writeEnrollmentAudit(ctx, s.auditWriter, s.users, operator.UserID, AuditActionUpdate, "admin",
-			"管理员修改学籍", domainNames[enrollment.DataDomainID], alumniID, after.Profile.Name,
-			enrollmentLabel(enrollment, domainNames), enrollment.DataDomainID, domainNames, previous, enrollment, enrollmentFileAuditChanges(enrollment.ID, result.FileChanges)...)
+		trail.Record(ctx, operator, AuditChangeSet{
+			Action: AuditActionUpdate,
+			Source: "admin",
+			Reason: "管理员修改学籍",
+			Enrollment: &AuditEnrollmentChange{
+				AlumniID:   alumniID,
+				AlumniName: after.Profile.Name,
+				Before:     previous,
+				After:      enrollment,
+				Files:      result.FileChanges,
+			},
+		})
 	}
 
 	// 只有显式标记删除的学籍才写删除日志；未提交的已有学籍保持不变。
@@ -482,9 +516,16 @@ func (s *AlumniService) writeUpdateAudits(
 		if previous == nil {
 			continue
 		}
-		writeEnrollmentAudit(ctx, s.auditWriter, s.users, operator.UserID, AuditActionDelete, "admin",
-			"管理员删除学籍", domainNames[previous.DataDomainID], alumniID, after.Profile.Name,
-			enrollmentLabel(previous, domainNames), previous.DataDomainID, domainNames, previous, nil)
+		trail.Record(ctx, operator, AuditChangeSet{
+			Action: AuditActionDelete,
+			Source: "admin",
+			Reason: "管理员删除学籍",
+			Enrollment: &AuditEnrollmentChange{
+				AlumniID:   alumniID,
+				AlumniName: after.Profile.Name,
+				Before:     previous,
+			},
+		})
 	}
 }
 
@@ -500,8 +541,9 @@ func (s *AlumniService) Delete(ctx context.Context, operator common.AccessContex
 	}
 
 	scope := visibility.From(operator)
+	trail := s.auditTrail()
 	var before *do.AlumniRecord
-	if s.auditWriter != nil && s.users != nil {
+	if trail.Enabled() {
 		before, _ = s.alumni.GetDetail(ctx, id, scope)
 	}
 	objectKeys, err := s.alumni.Delete(ctx, id, operator.UserID, scope)
@@ -524,8 +566,12 @@ func (s *AlumniService) Delete(ctx context.Context, operator common.AccessContex
 	}
 
 	if before != nil {
-		writeProfileAudit(ctx, s.auditWriter, s.users, operator.UserID, AuditActionDelete, "admin",
-			"管理员删除校友档案", defaultAuditScope, enrollmentDomainIDs(before.Enrollments), before.Profile, nil)
+		trail.Record(ctx, operator, AuditChangeSet{
+			Action:  AuditActionDelete,
+			Source:  "admin",
+			Reason:  "管理员删除校友档案",
+			Profile: &AuditProfileChange{Before: before.Profile, Domains: enrollmentDomainIDs(before.Enrollments)},
+		})
 	}
 
 	if s.countCache != nil {
@@ -563,9 +609,10 @@ func (s *AlumniService) UpdateMe(ctx context.Context, access common.AccessContex
 	}
 
 	profile := req.ToProfile().Normalize()
+	trail := s.auditTrail()
 	var before *model.AlumniProfile
 	var domainIDs []uint64
-	if s.auditWriter != nil && s.users != nil {
+	if trail.Enabled() {
 		before, _ = s.alumni.GetPersonalProfile(ctx, alumniID)
 		if record, err := s.alumni.GetDetail(ctx, alumniID, visibility.All()); err == nil {
 			domainIDs = enrollmentDomainIDs(record.Enrollments)
@@ -587,8 +634,12 @@ func (s *AlumniService) UpdateMe(ctx context.Context, access common.AccessContex
 	}
 	if before != nil {
 		after, _ := s.alumni.GetPersonalProfile(ctx, alumniID)
-		writeProfileAudit(ctx, s.auditWriter, s.users, access.UserID, AuditActionUpdate, "alumni_self",
-			"校友本人修改个人资料", defaultAuditScope, domainIDs, before, after)
+		trail.Record(ctx, access, AuditChangeSet{
+			Action:  AuditActionUpdate,
+			Source:  "alumni_self",
+			Reason:  "校友本人修改个人资料",
+			Profile: &AuditProfileChange{Before: before, After: after, Domains: domainIDs},
+		})
 	}
 
 	if s.exportCache != nil {
@@ -641,23 +692,6 @@ func enrollmentDomainIDs(enrollments []*model.AlumniEnrollment) []uint64 {
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 	return ids
-}
-
-func enrollmentLabel(enrollment *model.AlumniEnrollment, domainNames map[uint64]string) string {
-	if enrollment == nil {
-		return ""
-	}
-	parts := make([]string, 0, 3)
-	if enrollment.Grade != "" {
-		parts = append(parts, enrollment.Grade+"级")
-	}
-	if label := TrainingLevelLabel(enrollment.TrainingLevel); label != "未填写" {
-		parts = append(parts, label)
-	}
-	if name := domainNames[enrollment.DataDomainID]; name != "" {
-		parts = append(parts, name)
-	}
-	return strings.Join(parts, " · ")
 }
 
 // mapAlumniListItems 将个人档案与可访问学籍转换为列表项。

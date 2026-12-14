@@ -40,9 +40,9 @@ func TestProfileAuditChangesSupportsCreateUpdateDelete(t *testing.T) {
 			if got := normalizeAuditAction(tt.action); got != tt.action {
 				t.Fatalf("normalizeAuditAction(%q) = %q, want %q", tt.action, got, tt.action)
 			}
-			changes := profileAuditChanges(tt.action, tt.before, tt.after)
+			changes := auditChanges(profileAuditFieldValues(tt.action, tt.before, tt.after))
 			if len(changes) != len(tt.wantFields) {
-				t.Fatalf("profileAuditChanges() returned %d changes, want %d: %+v", len(changes), len(tt.wantFields), changes)
+				t.Fatalf("auditChanges(profileAuditFieldValues()) returned %d changes, want %d: %+v", len(changes), len(tt.wantFields), changes)
 			}
 			for i, field := range tt.wantFields {
 				if changes[i].FieldName != field {
@@ -66,10 +66,10 @@ func TestProfileAuditChangesMasksSensitiveValues(t *testing.T) {
 	newEmail := "new@example.com"
 	oldAddress := "旧地址"
 	newAddress := "新地址"
-	changes := profileAuditChanges(AuditActionUpdate,
+	changes := auditChanges(profileAuditFieldValues(AuditActionUpdate,
 		&model.AlumniProfile{Mobile: &oldMobile, Email: &oldEmail, MailingAddress: &oldAddress},
 		&model.AlumniProfile{Mobile: &newMobile, Email: &newEmail, MailingAddress: &newAddress},
-	)
+	))
 
 	payload, err := json.Marshal(changes)
 	if err != nil {
@@ -107,7 +107,7 @@ func TestEnrollmentAuditChangesTrackSegmentFields(t *testing.T) {
 		ID: 11, DataDomainID: 3, TrainingLevel: common.TrainingLevelMaster,
 		Grade: "2020级", Major: &newMajor, Remark: &newRemark,
 	}
-	changes := enrollmentAuditChanges(AuditActionUpdate, before, after, map[uint64]string{3: "MPA专业学位研究生"})
+	changes := auditChanges(enrollmentAuditFieldValues(AuditActionUpdate, before, after, map[uint64]string{3: "MPA专业学位研究生"}))
 	want := []string{"training_level", "major", "remark"}
 	if len(changes) != len(want) {
 		t.Fatalf("changes = %d, want %d: %+v", len(changes), len(want), changes)

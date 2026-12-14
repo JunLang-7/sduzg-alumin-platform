@@ -414,6 +414,15 @@ func (s *AuthService) WithAuditWriter(writer AuditEventWriter) *AuthService {
 	return s
 }
 
+// auditTrail 用当前服务依赖组装审计写入器；操作日志写入器未注入时保持为 nil。
+func (s *AuthService) auditTrail() *AuditTrail {
+	trail := NewAuditTrail(s.auditWriter, nil, s.users, s.access)
+	if s.opLogger != nil {
+		trail.logs = s.opLogger
+	}
+	return trail
+}
+
 // detectLoginType classifies an identifier string.
 func detectLoginType(id string) string {
 	if phoneRegex.MatchString(id) {
@@ -789,8 +798,9 @@ func (s *AuthService) UpdateContact(ctx context.Context, userID uint64, req dto.
 		return common.ErrInvalidRequest
 	}
 
+	trail := s.auditTrail()
 	var before *model.AlumniProfile
-	if s.auditWriter != nil && user.AlumniID != nil && s.alumni != nil {
+	if trail.Enabled() && user.AlumniID != nil && s.alumni != nil {
 		before, _ = s.alumni.GetPersonalProfile(ctx, *user.AlumniID)
 		defer func() {
 			if before == nil {
@@ -800,19 +810,12 @@ func (s *AuthService) UpdateContact(ctx context.Context, userID uint64, req dto.
 			if fetchErr != nil {
 				return
 			}
-			writeProfileAudit(
-				ctx,
-				s.auditWriter,
-				s.users,
-				userID,
-				"update",
-				"alumni_self",
-				"校友本人修改联系方式",
-				defaultAuditScope,
-				nil,
-				before,
-				after,
-			)
+			trail.Record(ctx, common.AccessContext{UserID: userID}, AuditChangeSet{
+				Action:  AuditActionUpdate,
+				Source:  "alumni_self",
+				Reason:  "校友本人修改联系方式",
+				Profile: &AuditProfileChange{Before: before, After: after},
+			})
 		}()
 	}
 
