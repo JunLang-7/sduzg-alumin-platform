@@ -202,11 +202,11 @@ func TestBuildImportAuditRequiresOneEnrollmentPerRow(t *testing.T) {
 			inputs := []do.AlumniCreateInput{{
 				Enrollments: make([]do.AlumniEnrollmentInput, count),
 			}}
-			audit, err := buildImportAudit(common.AccessContext{UserID: 7, Role: common.RoleSuperAdmin},
+			audit, err := buildImportAuditForTest(common.AccessContext{UserID: 7, Role: common.RoleSuperAdmin},
 				inputs, []uint64{1}, importAuditDetail{Total: 1, Success: 1})
 			want := fmt.Sprintf("import audit: row 1 has %d enrollments, want 1", count)
 			if audit != nil || err == nil || err.Error() != want {
-				t.Fatalf("buildImportAudit() = (%v, %v), want (nil, %q)", audit, err, want)
+				t.Fatalf("buildImportAuditForTest() = (%v, %v), want (nil, %q)", audit, err, want)
 			}
 		})
 	}
@@ -227,7 +227,7 @@ func TestImportAuditTruncatesBatchRecords(t *testing.T) {
 		createdIDs = append(createdIDs, uint64(i+1))
 	}
 
-	audit, err := buildImportAudit(common.AccessContext{UserID: 7, Role: common.RoleSuperAdmin},
+	audit, err := buildImportAuditForTest(common.AccessContext{UserID: 7, Role: common.RoleSuperAdmin},
 		inputs, createdIDs, importAuditDetail{Total: total, Success: total})
 	if err != nil || audit.Detail == nil {
 		t.Fatalf("build import audit log: %v", err)
@@ -262,7 +262,7 @@ func TestImportAuditKeepsBatchRecordsUnderLimit(t *testing.T) {
 		})
 		createdIDs = append(createdIDs, uint64(i+1))
 	}
-	audit, err := buildImportAudit(common.AccessContext{UserID: 7, Role: common.RoleSuperAdmin},
+	audit, err := buildImportAuditForTest(common.AccessContext{UserID: 7, Role: common.RoleSuperAdmin},
 		inputs, createdIDs, importAuditDetail{Total: maxAuditBatchRecords, Success: maxAuditBatchRecords})
 	if err != nil || audit.Detail == nil {
 		t.Fatalf("build import audit log: %v", err)
@@ -331,7 +331,7 @@ func TestAuditManagementScopeRendersScope(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc := NewAlumniService(&fakeAlumniStore{}, nil, testDataDomainStore())
-			if got := svc.auditManagementScope(context.Background(), tc.scope); got != tc.want {
+			if got := auditManagementScope(context.Background(), svc.dataDomains, tc.scope); got != tc.want {
 				t.Fatalf("auditManagementScope(%+v) = %q, want %q", tc.scope, got, tc.want)
 			}
 		})
@@ -339,7 +339,7 @@ func TestAuditManagementScopeRendersScope(t *testing.T) {
 
 	// 未注入数据域仓储时仍返回默认文案，不阻断导入审计。
 	withoutDomains := NewAlumniService(&fakeAlumniStore{}, nil)
-	if got := withoutDomains.auditManagementScope(context.Background(), visibility.Of([]uint64{1})); got != defaultAuditScope {
+	if got := auditManagementScope(context.Background(), withoutDomains.dataDomains, visibility.Of([]uint64{1})); got != defaultAuditScope {
 		t.Fatalf("scope name without domain store = %q, want %q", got, defaultAuditScope)
 	}
 }
@@ -353,10 +353,10 @@ func TestAuditManagementScopeFollowsDataDomainDisplayOrder(t *testing.T) {
 	}}
 	svc := NewAlumniService(&fakeAlumniStore{}, nil, reversed)
 
-	if got, want := svc.auditManagementScope(context.Background(), visibility.Of([]uint64{1, 2})), "MPA专业学位研究生、本科生"; got != want {
+	if got, want := auditManagementScope(context.Background(), svc.dataDomains, visibility.Of([]uint64{1, 2})), "MPA专业学位研究生、本科生"; got != want {
 		t.Fatalf("management scope = %q, want display order %q", got, want)
 	}
-	if got, want := svc.auditManagementScope(context.Background(), visibility.Of([]uint64{1, 2, 3})), "学术学位研究生、MPA专业学位研究生、本科生"; got != want {
+	if got, want := auditManagementScope(context.Background(), svc.dataDomains, visibility.Of([]uint64{1, 2, 3})), "学术学位研究生、MPA专业学位研究生、本科生"; got != want {
 		t.Fatalf("management scope = %q, want display order %q", got, want)
 	}
 }
