@@ -28,14 +28,6 @@ const maxImportDataRows = 20000
 // maxAuditBatchRecords 限制导入审计保存的档案快照数。档案关联与实际总数独立保存。
 const maxAuditBatchRecords = 200
 
-type importRowLayout int
-
-const (
-	importLayoutCurrent importRowLayout = iota
-	importLayoutLegacyWithDomain
-	importLayoutLegacy
-)
-
 type parsedImportRow struct {
 	rowNum     int
 	personal   do.AlumniPersonalInput
@@ -73,10 +65,11 @@ func (s *AlumniService) Import(ctx context.Context, operator common.AccessContex
 		return nil, common.ErrInvalidRequest
 	}
 
-	layout, hasDomainColumn, ok := detectImportLayout(rows[0])
+	layout, ok := detectImportLayout(rows[0])
 	if !ok {
 		return nil, common.ErrImportInvalidHeader
 	}
+	hasDomainColumn := layout.hasDomainColumn()
 
 	if targetProfile.DataDomainID == 0 && !hasDomainColumn {
 		return nil, common.ErrImportDomainRequired
@@ -87,7 +80,7 @@ func (s *AlumniService) Import(ctx context.Context, operator common.AccessContex
 	domainByID := map[uint64]*model.DataDomain{}
 	domainOptions := ""
 	var domainLookup func(raw string) *model.DataDomain
-	needDomainLookup := hasDomainColumn || targetProfile.DataDomainID == 0 || layout != importLayoutCurrent
+	needDomainLookup := hasDomainColumn || targetProfile.DataDomainID == 0 || layout.inferTrainingLevel()
 	if needDomainLookup {
 		if s.dataDomains == nil {
 			return nil, common.ErrDatabaseUnavailable
@@ -135,17 +128,13 @@ func (s *AlumniService) Import(ctx context.Context, operator common.AccessContex
 		}
 		dataRowCount++
 
-		parsed, parseErr := parseImportRow(row, layout)
+		parsed := parseImportRow(row, layout)
 		parsed.rowNum = rowNum
-		if parseErr != nil {
-			rowErrors = append(rowErrors, dto.AlumniRowError{Row: rowNum, Name: parsed.personal.Name, Message: parseErr.Error()})
-			continue
-		}
 
 		// 学籍数据域：单域管理员留空时使用唯一授权域；显式填写其他域按行报错。
 		domainID := targetProfile.DataDomainID
 		if hasDomainColumn && targetProfile.DataDomainID == 0 {
-			rawDomain := strings.TrimSpace(cellValue(row, domainColumnIndex(layout)))
+			rawDomain := layout.domainValue(row)
 			if rawDomain == "" {
 				rowErrors = append(rowErrors, dto.AlumniRowError{Row: rowNum, Name: parsed.personal.Name, Message: "所属领域为空"})
 				continue
@@ -166,7 +155,7 @@ func (s *AlumniService) Import(ctx context.Context, operator common.AccessContex
 			domainID = domain.ID
 		} else if hasDomainColumn && autoTargetDomain {
 			// 单域管理员自动落到唯一授权域时，显式填写其他仍应报错，避免跨域档案被静默改写。
-			rawDomain := strings.TrimSpace(cellValue(row, domainColumnIndex(layout)))
+			rawDomain := layout.domainValue(row)
 			if rawDomain != "" {
 				domain := domainLookup(rawDomain)
 				if domain == nil {
@@ -193,7 +182,7 @@ func (s *AlumniService) Import(ctx context.Context, operator common.AccessContex
 			continue
 		}
 		parsed.enrollment.DataDomainID = domainID
-		if layout != importLayoutCurrent && parsed.enrollment.TrainingLevel == "" {
+		if layout.inferTrainingLevel() && parsed.enrollment.TrainingLevel == "" {
 			code := ""
 			if domain := domainByID[domainID]; domain != nil {
 				code = domain.Code
@@ -302,87 +291,28 @@ func (s *AlumniService) Import(ctx context.Context, operator common.AccessContex
 }
 
 // detectImportLayout 识别当前模板、16 列历史模板和 15 列历史模板。
-func detectImportLayout(header []string) (importRowLayout, bool, bool) {
-	switch {
-	case matchesImportHeaders(header, alumniImportColumnHeaders):
-		return importLayoutCurrent, true, true
-	case matchesImportHeaders(header, legacyDomainColumnHeaders):
-		return importLayoutLegacyWithDomain, true, true
-	case matchesImportHeaders(header, legacyAlumniColumnHeaders):
-		return importLayoutLegacy, false, true
-	default:
-		return importLayoutCurrent, false, false
+func detectImportLayout(header []string) (alumniSheetLayout, bool) {
+	for _, layout := range alumniSheetLayouts {
+		if matchesImportHeaders(header, layout.headers()) {
+			return layout, true
+		}
 	}
+	return alumniSheetLayout{}, false
 }
 
-func domainColumnIndex(layout importRowLayout) int {
-	switch layout {
-	case importLayoutLegacy:
-		return -1
-	case importLayoutLegacyWithDomain:
-		return len(legacyDomainColumnHeaders) - 1
-	default:
-		return len(alumniImportColumnHeaders) - 1
-	}
-}
-
-// parseImportRow 解析一行；当前模板按新列顺序，历史模板按旧列顺序。
-func parseImportRow(row []string, layout importRowLayout) (parsedImportRow, error) {
-	get := func(idx int) string {
-		if idx < 0 {
-			return ""
-		}
-		return stripExportFormulaGuard(strings.TrimSpace(cellValue(row, idx)))
-	}
-	optional := func(idx int) *string {
-		value := get(idx)
-		if value == "" {
-			return nil
-		}
-		return &value
-	}
-
+// parseImportRow 按布局上的列定义读取一行；列顺序变化只改布局，不改解析代码。
+func parseImportRow(row []string, layout alumniSheetLayout) parsedImportRow {
 	result := parsedImportRow{}
-	if layout == importLayoutCurrent {
-		result.personal.Name = get(0)
-		result.personal.Industry = optional(9)
-		result.personal.WorkUnit = optional(10)
-		result.personal.Position = optional(11)
-		result.personal.MailingAddress = optional(12)
-		result.personal.Gender = optional(13)
-		result.personal.Mobile = optional(14)
-		result.personal.Email = optional(15)
-
-		result.enrollment.TrainingLevel = parseTrainingLevel(get(1))
-		result.enrollment.Grade = get(2)
-		result.enrollment.ClassName = optional(3)
-		result.enrollment.Cohort = optional(4)
-		result.enrollment.Counselor = optional(5)
-		result.enrollment.Mentor = optional(6)
-		result.enrollment.Major = optional(7)
-		result.enrollment.TrainingMode = optional(8)
-		return result, nil
+	for i, column := range layout.columns {
+		if column.read == nil {
+			continue
+		}
+		column.read(&result, stripExportFormulaGuard(strings.TrimSpace(cellValue(row, i))))
 	}
-
-	result.personal.Name = get(0)
-	result.enrollment.Grade = get(1)
-	result.enrollment.ClassName = optional(2)
-	result.enrollment.Cohort = optional(3)
-	result.enrollment.Counselor = optional(4)
-	result.enrollment.Mentor = optional(5)
-	result.enrollment.Major = optional(6)
-	result.enrollment.TrainingMode = optional(7)
-	result.personal.Industry = optional(8)
-	result.personal.WorkUnit = optional(9)
-	result.personal.Position = optional(10)
-	result.personal.MailingAddress = optional(11)
-	result.personal.Gender = optional(12)
-	result.personal.Mobile = optional(13)
-	result.personal.Email = optional(14)
 	// 历史模板没有培养层次列，由数据域推断；学术学位研究生无法区分硕/博，
-	// 导入时要求改用新模板明确填写，不能猜测。
-	// 具体数据域在行级解析后才知道，见 resolveLegacyTrainingLevel。
-	return result, nil
+	// 导入时要求改用新模板明确填写，不能猜测。具体数据域在行级解析后才知道，
+	// 见 resolveLegacyTrainingLevel。
+	return result
 }
 
 func parseTrainingLevel(raw string) string {

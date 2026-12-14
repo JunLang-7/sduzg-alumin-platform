@@ -511,6 +511,3 @@ func testDataDomainStore() *fakeImportDataDomainStore {
 		{ID: 3, Code: common.DataDomainAcademicGraduate, Name: "学术学位研究生", Status: common.DataDomainStatusActive},
 	}}
 }
-
-// alumniColumnHeaders 保留历史 15 列模板顺序，供导入兼容测试使用。
-var alumniColumnHeaders = append([]string{}, legacyAlumniColumnHeaders...)

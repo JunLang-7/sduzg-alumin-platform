@@ -327,7 +327,7 @@ func buildAlumniImportWorkbook(t *testing.T, rows [][]string) *bytes.Buffer {
 
 	f := excelize.NewFile()
 	defer f.Close()
-	for column, header := range alumniImportColumnHeaders {
+	for column, header := range currentAlumniSheetLayout.headers() {
 		cell, err := excelize.CoordinatesToCellName(column+1, 1)
 		if err != nil {
 			t.Fatalf("header cell: %v", err)

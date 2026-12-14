@@ -19,7 +19,7 @@ func buildSparseWorkbook(t *testing.T) *bytes.Reader {
 	f := excelize.NewFile()
 	defer func() { _ = f.Close() }()
 
-	for i, header := range alumniColumnHeaders {
+	for i, header := range legacyAlumniSheetLayout.headers() {
 		cell, err := excelize.CoordinatesToCellName(i+1, 1)
 		if err != nil {
 			t.Fatalf("coordinates for header %d: %v", i, err)
@@ -46,7 +46,7 @@ func buildWorkbookWithDataRows(t *testing.T, dataRows int) *bytes.Reader {
 	for i := range dataRows {
 		rows = append(rows, []string{fmt.Sprintf("校友%05d", i), "2020级"})
 	}
-	reader, err := buildXLSXReader(alumniColumnHeaders, rows)
+	reader, err := buildXLSXReader(legacyAlumniSheetLayout.headers(), rows)
 	if err != nil {
 		t.Fatalf("build xlsx with %d rows: %v", dataRows, err)
 	}

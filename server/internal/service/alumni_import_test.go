@@ -98,7 +98,7 @@ func legacyDomainRow(name, grade, domain string) []string {
 }
 
 func TestImportValidatesDataDomainPerRowForMultiDomainAdmin(t *testing.T) {
-	reader, err := buildXLSXReader(alumniImportColumnHeaders, [][]string{
+	reader, err := buildXLSXReader(currentAlumniSheetLayout.headers(), [][]string{
 		currentRow("本科生校友", "本科", "2020级", common.DataDomainUndergraduate),
 		currentRow("MPA校友", "硕士", "2020级", common.DataDomainMPA),
 		currentRow("未知领域", "硕士", "2020级", "unknown"),
@@ -126,7 +126,7 @@ func TestImportValidatesDataDomainPerRowForMultiDomainAdmin(t *testing.T) {
 }
 
 func TestImportAllValidRowsWithLegacyTemplate(t *testing.T) {
-	reader, err := buildXLSXReader(legacyAlumniColumnHeaders, [][]string{
+	reader, err := buildXLSXReader(legacyAlumniSheetLayout.headers(), [][]string{
 		{"张三", "2020级", "2020级MPA", "2020", "李老师", "王教授", "公共管理", "非全日制", "政府", "山东大学", "主任", "济南市", "男", "13800000000"},
 		{"李四", "2021级", "2021级MPA", "2021", "赵老师", "钱教授", "工商管理", "全日制", "金融", "银行", "经理", "青岛市", "女", "13900000000"},
 		{"王五", "2022级"},
@@ -151,7 +151,7 @@ func TestImportAllValidRowsWithLegacyTemplate(t *testing.T) {
 }
 
 func TestLegacyTemplateRequiresLevelForAcademicGraduateRows(t *testing.T) {
-	reader, err := buildXLSXReader(legacyDomainColumnHeaders, [][]string{
+	reader, err := buildXLSXReader(legacyDomainAlumniSheetLayout.headers(), [][]string{
 		legacyDomainRow("学硕校友", "2020级", common.DataDomainAcademicGraduate),
 	})
 	if err != nil {
@@ -176,7 +176,7 @@ func TestLegacyTemplateRequiresLevelForAcademicGraduateRows(t *testing.T) {
 }
 
 func TestCurrentTemplateRequiresExplicitTrainingLevel(t *testing.T) {
-	reader, err := buildXLSXReader(alumniImportColumnHeaders, [][]string{
+	reader, err := buildXLSXReader(currentAlumniSheetLayout.headers(), [][]string{
 		currentRow("无层次校友", "", "2020级", "mpa"),
 	})
 	if err != nil {
@@ -277,7 +277,7 @@ func TestImportAuditKeepsBatchRecordsUnderLimit(t *testing.T) {
 }
 
 func TestImportWritesAuditWithoutProfileValues(t *testing.T) {
-	reader, err := buildXLSXReader(legacyAlumniColumnHeaders, [][]string{{"张三", "2020级", "", "", "", "", "", "", "", "山东大学"}})
+	reader, err := buildXLSXReader(legacyAlumniSheetLayout.headers(), [][]string{{"张三", "2020级", "", "", "", "", "", "", "", "山东大学"}})
 	if err != nil {
 		t.Fatalf("build xlsx: %v", err)
 	}
@@ -374,7 +374,7 @@ func TestImportAuditManagementScopeUsesImportedDomains(t *testing.T) {
 			name: "per-row domains for multi-domain admin",
 			// 授权域包含学术学位研究生，但本次只导入本科与 MPA，文案不得出现未导入的域。
 			access:  common.AccessContext{UserID: 7, Role: common.RoleAdmin, DomainIDs: []uint64{1, 2, 3}},
-			headers: alumniImportColumnHeaders,
+			headers: currentAlumniSheetLayout.headers(),
 			rows: [][]string{
 				currentRow("本科生校友", "本科", "2020级", common.DataDomainUndergraduate),
 				currentRow("MPA校友", "硕士", "2021级", common.DataDomainMPA),
@@ -385,14 +385,14 @@ func TestImportAuditManagementScopeUsesImportedDomains(t *testing.T) {
 			name:    "explicit target domain for super admin",
 			access:  common.AccessContext{UserID: 7, Role: common.RoleSuperAdmin},
 			target:  new(uint64(2)),
-			headers: legacyAlumniColumnHeaders,
+			headers: legacyAlumniSheetLayout.headers(),
 			rows:    [][]string{{"张三", "2020级"}},
 			want:    "MPA专业学位研究生",
 		},
 		{
 			name:    "single domain admin without target",
 			access:  common.AccessContext{UserID: 7, Role: common.RoleAdmin, DomainIDs: []uint64{2}},
-			headers: legacyAlumniColumnHeaders,
+			headers: legacyAlumniSheetLayout.headers(),
 			rows:    [][]string{{"李四", "2020级"}},
 			want:    "MPA专业学位研究生",
 		},
@@ -426,7 +426,7 @@ func TestImportAuditManagementScopeUsesImportedDomains(t *testing.T) {
 }
 
 func TestImportForcesAssignedDataDomainAndReportsUnauthorizedSensitiveWrite(t *testing.T) {
-	reader, err := buildXLSXReader(legacyAlumniColumnHeaders, [][]string{{"张三", "2020级"}})
+	reader, err := buildXLSXReader(legacyAlumniSheetLayout.headers(), [][]string{{"张三", "2020级"}})
 	if err != nil {
 		t.Fatalf("build xlsx: %v", err)
 	}
@@ -442,7 +442,7 @@ func TestImportForcesAssignedDataDomainAndReportsUnauthorizedSensitiveWrite(t *t
 		t.Fatalf("expected imported profile to use assigned domain %d, got %+v", assignedDomainID, store.batchInputs)
 	}
 
-	reader, err = buildXLSXReader(legacyAlumniColumnHeaders, [][]string{{"李四", "2020级", "", "", "", "", "", "", "", "", "主任"}})
+	reader, err = buildXLSXReader(legacyAlumniSheetLayout.headers(), [][]string{{"李四", "2020级", "", "", "", "", "", "", "", "", "主任"}})
 	if err != nil {
 		t.Fatalf("build xlsx: %v", err)
 	}
@@ -464,7 +464,7 @@ func TestImportDedupesExactEnrollmentButKeepsDifferentPeople(t *testing.T) {
 		{"张三", "2020级", "2020级MPA", "2020", "", "", "", "", "", "", "", "", "", "13900000000"},
 		{"张三", "2020级", "2020级MPA", "2020", "", "", "", "", "", "", "", "", "", " 13800000000 "},
 	}
-	reader, err := buildXLSXReader(legacyAlumniColumnHeaders, rows)
+	reader, err := buildXLSXReader(legacyAlumniSheetLayout.headers(), rows)
 	if err != nil {
 		t.Fatalf("build xlsx: %v", err)
 	}
@@ -486,7 +486,7 @@ func TestImportDoesNotInferIdentityFromSameNameAndMobile(t *testing.T) {
 		{"张同学", "本科", "2015", "", "", "", "", "行政管理", "", "", "", "", "", "", "13800000001", "", "undergraduate"},
 		{"张同学", "硕士", "2019", "", "", "", "", "行政管理", "", "", "", "", "", "", "13800000001", "", "academic_graduate"},
 	}
-	reader, err := buildXLSXReader(alumniImportColumnHeaders, rows)
+	reader, err := buildXLSXReader(currentAlumniSheetLayout.headers(), rows)
 	if err != nil {
 		t.Fatalf("build xlsx: %v", err)
 	}
@@ -508,7 +508,7 @@ func TestImportDoesNotInferIdentityFromSameNameAndMobile(t *testing.T) {
 }
 
 func TestImportKeepsValidRowsAndSkipsOutOfScopeOrInvalidRows(t *testing.T) {
-	reader, err := buildXLSXReader(alumniImportColumnHeaders, [][]string{
+	reader, err := buildXLSXReader(currentAlumniSheetLayout.headers(), [][]string{
 		currentRow("有效校友", "硕士", "2020级", common.DataDomainMPA),
 		currentRow("越域校友", "本科", "2021级", common.DataDomainUndergraduate),
 		currentRow("无效领域", "硕士", "2022级", "unknown"),
@@ -543,7 +543,7 @@ func TestImportKeepsValidRowsAndSkipsOutOfScopeOrInvalidRows(t *testing.T) {
 }
 
 func TestImportPartialErrors(t *testing.T) {
-	reader, err := buildXLSXReader(legacyAlumniColumnHeaders, [][]string{
+	reader, err := buildXLSXReader(legacyAlumniSheetLayout.headers(), [][]string{
 		{"张三", "2020级"},
 		{"", "2021级"},
 		{"王五", ""},
@@ -564,7 +564,7 @@ func TestImportPartialErrors(t *testing.T) {
 }
 
 func TestImportEmptyMalformedAndHeaderMismatch(t *testing.T) {
-	empty, err := buildXLSXReader(legacyAlumniColumnHeaders, nil)
+	empty, err := buildXLSXReader(legacyAlumniSheetLayout.headers(), nil)
 	if err != nil {
 		t.Fatalf("build empty xlsx: %v", err)
 	}
@@ -586,29 +586,111 @@ func TestImportEmptyMalformedAndHeaderMismatch(t *testing.T) {
 	}
 }
 
-func TestParseImportRowSupportsCurrentAndLegacyLayouts(t *testing.T) {
-	current, err := parseImportRow(currentRow("张三", "硕士", "2020级", "mpa"), importLayoutCurrent)
-	if err != nil {
-		t.Fatalf("parse current row: %v", err)
+// 三个模板的表头都从同一份列定义派生，历史模板不再维护第二套表头数组。
+func TestAlumniSheetLayoutsDeriveFromColumnDefinitions(t *testing.T) {
+	for _, column := range alumniSheetColumns {
+		if column.header == domainSheetHeader {
+			if column.read != nil {
+				t.Fatalf("domain column %q must be handled by row-level rules", column.header)
+			}
+			continue
+		}
+		if column.read == nil {
+			t.Fatalf("column %q has no import reader", column.header)
+		}
 	}
+
+	for _, layout := range alumniSheetLayouts {
+		for _, header := range layout.headers() {
+			if sheetColumnIndex(alumniSheetColumns, header) < 0 {
+				t.Fatalf("layout header %q is not defined in alumniSheetColumns", header)
+			}
+		}
+	}
+
+	if !equalStrings(currentAlumniSheetLayout.headers(), alumniExportColumnHeaders) {
+		t.Fatalf("current layout headers = %v, want export headers %v",
+			currentAlumniSheetLayout.headers(), alumniExportColumnHeaders)
+	}
+	if !currentAlumniSheetLayout.hasDomainColumn() || currentAlumniSheetLayout.inferTrainingLevel() {
+		t.Fatalf("current layout must carry domain and training level columns")
+	}
+	if !legacyDomainAlumniSheetLayout.hasDomainColumn() || !legacyDomainAlumniSheetLayout.inferTrainingLevel() {
+		t.Fatalf("16-column legacy layout must carry the domain column and infer training level")
+	}
+	if legacyAlumniSheetLayout.hasDomainColumn() || !legacyAlumniSheetLayout.inferTrainingLevel() {
+		t.Fatalf("15-column legacy layout must not carry the domain column and must infer training level")
+	}
+	if len(legacyAlumniSheetLayout.headers()) != 15 || len(legacyDomainAlumniSheetLayout.headers()) != 16 {
+		t.Fatalf("legacy layout sizes = %d/%d, want 15/16",
+			len(legacyAlumniSheetLayout.headers()), len(legacyDomainAlumniSheetLayout.headers()))
+	}
+
+	// 列顺序变化时必须拒绝，避免按位置读取时静默错位。
+	shuffled := append([]string{}, currentAlumniSheetLayout.headers()...)
+	shuffled[0], shuffled[1] = shuffled[1], shuffled[0]
+	if _, ok := detectImportLayout(shuffled); ok {
+		t.Fatalf("reordered headers must not match any layout: %v", shuffled)
+	}
+}
+
+// 同一份数据经当前模板与两个历史模板导入，结果必须一致。
+func TestImportAllSupportedLayouts(t *testing.T) {
+	targetDomainID := uint64(2)
+	for _, tc := range []struct {
+		name   string
+		layout alumniSheetLayout
+		row    []string
+	}{
+		{name: "current 17 columns", layout: currentAlumniSheetLayout, row: currentRow("张三", "硕士", "2020级", "mpa")},
+		{name: "legacy 16 columns", layout: legacyDomainAlumniSheetLayout, row: legacyDomainRow("张三", "2020级", "mpa")},
+		{name: "legacy 15 columns", layout: legacyAlumniSheetLayout, row: legacyRow("张三", "2020级")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reader, err := buildXLSXReader(tc.layout.headers(), [][]string{tc.row})
+			if err != nil {
+				t.Fatalf("build xlsx: %v", err)
+			}
+			store := &fakeAlumniStore{}
+			result, err := NewAlumniService(store, nil, testDataDomainStore()).Import(
+				context.Background(),
+				common.AccessContext{UserID: 1, Role: common.RoleSuperAdmin},
+				&targetDomainID,
+				reader,
+			)
+			if err != nil {
+				t.Fatalf("Import() error = %v", err)
+			}
+			if result.Success != 1 || len(result.Errors) != 0 {
+				t.Fatalf("unexpected import result: %+v", result)
+			}
+			if len(store.batchInputs) != 1 || len(store.batchInputs[0].Enrollments) != 1 {
+				t.Fatalf("expected one profile with one enrollment, got %+v", store.batchInputs)
+			}
+			input := store.batchInputs[0]
+			enrollment := input.Enrollments[0]
+			if input.Personal.Name != "张三" || enrollment.Grade != "2020级" ||
+				enrollment.TrainingLevel != common.TrainingLevelMaster || enrollment.DataDomainID != targetDomainID {
+				t.Fatalf("unexpected imported row: %+v", input)
+			}
+		})
+	}
+}
+
+func TestParseImportRowSupportsCurrentAndLegacyLayouts(t *testing.T) {
+	current := parseImportRow(currentRow("张三", "硕士", "2020级", "mpa"), currentAlumniSheetLayout)
 	if current.personal.Name != "张三" || current.enrollment.Grade != "2020级" ||
 		current.enrollment.TrainingLevel != common.TrainingLevelMaster {
 		t.Fatalf("unexpected current parse: %+v", current)
 	}
 
-	legacy, err := parseImportRow(legacyRow("王五", "2022级"), importLayoutLegacy)
-	if err != nil {
-		t.Fatalf("parse legacy row: %v", err)
-	}
+	legacy := parseImportRow(legacyRow("王五", "2022级"), legacyAlumniSheetLayout)
 	if legacy.personal.Name != "王五" || legacy.enrollment.Grade != "2022级" ||
 		legacy.enrollment.ClassName != nil || legacy.personal.Mobile != nil {
 		t.Fatalf("unexpected legacy parse: %+v", legacy)
 	}
 
-	short, err := parseImportRow([]string{"测试"}, importLayoutLegacy)
-	if err != nil {
-		t.Fatalf("parse short row: %v", err)
-	}
+	short := parseImportRow([]string{"测试"}, legacyAlumniSheetLayout)
 	if short.personal.Name != "测试" || short.enrollment.Grade != "" {
 		t.Fatalf("unexpected short row parse: %+v", short)
 	}
@@ -626,7 +708,7 @@ func TestImportAcceptsDataDomainCodeNameAndID(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			reader, err := buildXLSXReader(alumniImportColumnHeaders, [][]string{currentRow("张三", "硕士", "2020级", tc.value)})
+			reader, err := buildXLSXReader(currentAlumniSheetLayout.headers(), [][]string{currentRow("张三", "硕士", "2020级", tc.value)})
 			if err != nil {
 				t.Fatalf("build xlsx: %v", err)
 			}
@@ -647,7 +729,7 @@ func TestImportAcceptsDataDomainCodeNameAndID(t *testing.T) {
 }
 
 func TestImportInvalidDataDomainListsOptions(t *testing.T) {
-	reader, err := buildXLSXReader(alumniImportColumnHeaders, [][]string{currentRow("张三", "硕士", "2020级", "unknown")})
+	reader, err := buildXLSXReader(currentAlumniSheetLayout.headers(), [][]string{currentRow("张三", "硕士", "2020级", "unknown")})
 	if err != nil {
 		t.Fatalf("build xlsx: %v", err)
 	}
@@ -666,7 +748,7 @@ func TestImportInvalidDataDomainListsOptions(t *testing.T) {
 }
 
 func TestImportRequiresDomainColumnWithoutTargetDomain(t *testing.T) {
-	reader, err := buildXLSXReader(legacyAlumniColumnHeaders, [][]string{{"张三", "2020级"}})
+	reader, err := buildXLSXReader(legacyAlumniSheetLayout.headers(), [][]string{{"张三", "2020级"}})
 	if err != nil {
 		t.Fatalf("build xlsx: %v", err)
 	}
@@ -692,7 +774,7 @@ func TestImportTemplateExplainsDomainsAndLevelsAndExampleIsImportable(t *testing
 	if err != nil {
 		t.Fatalf("read data sheet: %v", err)
 	}
-	if len(rows) != 1 || len(rows[0]) != len(alumniImportColumnHeaders) {
+	if len(rows) != 1 || len(rows[0]) != len(currentAlumniSheetLayout.headers()) {
 		t.Fatalf("unexpected template data sheet: %d rows", len(rows))
 	}
 	if rows[0][len(rows[0])-1] != "所属领域" {
@@ -714,7 +796,7 @@ func TestImportTemplateExplainsDomainsAndLevelsAndExampleIsImportable(t *testing
 		}
 	}
 
-	reader, err := buildXLSXReader(alumniImportColumnHeaders, [][]string{currentRow("示例校友", "硕士", "2024", "mpa")})
+	reader, err := buildXLSXReader(currentAlumniSheetLayout.headers(), [][]string{currentRow("示例校友", "硕士", "2024", "mpa")})
 	if err != nil {
 		t.Fatalf("build example xlsx: %v", err)
 	}
@@ -743,7 +825,7 @@ func TestImportTemplateBlankRowIsRejected(t *testing.T) {
 
 func TestSingleDomainAdminDomainRules(t *testing.T) {
 	crossDomain := currentRow("跨域校友", "硕士", "2020级", "mpa")
-	reader, err := buildXLSXReader(alumniImportColumnHeaders, [][]string{crossDomain})
+	reader, err := buildXLSXReader(currentAlumniSheetLayout.headers(), [][]string{crossDomain})
 	if err != nil {
 		t.Fatalf("build xlsx: %v", err)
 	}
@@ -760,7 +842,7 @@ func TestSingleDomainAdminDomainRules(t *testing.T) {
 		t.Fatalf("cross-domain row must not be created: %+v", store.batchInputs)
 	}
 
-	matching, err := buildXLSXReader(alumniImportColumnHeaders, [][]string{currentRow("MPA校友", "硕士", "2020级", "mpa")})
+	matching, err := buildXLSXReader(currentAlumniSheetLayout.headers(), [][]string{currentRow("MPA校友", "硕士", "2020级", "mpa")})
 	if err != nil {
 		t.Fatalf("build xlsx: %v", err)
 	}
@@ -774,7 +856,7 @@ func TestSingleDomainAdminDomainRules(t *testing.T) {
 		t.Fatalf("matching row should import into domain 2, got %+v / %+v", result, store.batchInputs)
 	}
 
-	blank, err := buildXLSXReader(alumniImportColumnHeaders, [][]string{currentRow("空白领域校友", "本科", "2020级", "")})
+	blank, err := buildXLSXReader(currentAlumniSheetLayout.headers(), [][]string{currentRow("空白领域校友", "本科", "2020级", "")})
 	if err != nil {
 		t.Fatalf("build xlsx: %v", err)
 	}
@@ -788,7 +870,7 @@ func TestSingleDomainAdminDomainRules(t *testing.T) {
 		t.Fatalf("blank domain should use the only authorized domain, got %+v / %+v", result, store.batchInputs)
 	}
 
-	unauthorizedTarget, err := buildXLSXReader(legacyAlumniColumnHeaders, [][]string{{"张三", "2020级"}})
+	unauthorizedTarget, err := buildXLSXReader(legacyAlumniSheetLayout.headers(), [][]string{{"张三", "2020级"}})
 	if err != nil {
 		t.Fatalf("build xlsx: %v", err)
 	}
@@ -805,7 +887,7 @@ func TestImportRejectsDisabledDataDomain(t *testing.T) {
 		{ID: 1, Code: common.DataDomainUndergraduate, Name: "本科生", Status: common.DataDomainStatusActive},
 		{ID: 3, Code: "legacy_program", Name: "历史项目", Status: common.DataDomainStatusDisabled},
 	}}
-	reader, err := buildXLSXReader(alumniImportColumnHeaders, [][]string{currentRow("历史校友", "硕士", "2010级", "legacy_program")})
+	reader, err := buildXLSXReader(currentAlumniSheetLayout.headers(), [][]string{currentRow("历史校友", "硕士", "2010级", "legacy_program")})
 	if err != nil {
 		t.Fatalf("build xlsx: %v", err)
 	}
@@ -828,7 +910,7 @@ func TestImportRestoresFormulaGuardPrefixes(t *testing.T) {
 		"'normal":         "'normal",
 	}
 	var b strings.Builder
-	b.WriteString(strings.Join(alumniImportColumnHeaders, ","))
+	b.WriteString(strings.Join(currentAlumniSheetLayout.headers(), ","))
 	b.WriteString("\n")
 	for name := range cases {
 		b.WriteString(strings.Join(currentRow(name, "本科", "2020级", "undergraduate"), ","))
@@ -858,7 +940,7 @@ func TestImportRestoresFormulaGuardPrefixes(t *testing.T) {
 func TestImportCSVRowLimit(t *testing.T) {
 	line := strings.Join(currentRow("张三", "本科", "2020级", "undergraduate"), ",") + "\n"
 	var b strings.Builder
-	b.WriteString(strings.Join(alumniImportColumnHeaders, ","))
+	b.WriteString(strings.Join(currentAlumniSheetLayout.headers(), ","))
 	b.WriteString("\n")
 	for i := 0; i < maxImportDataRows+1; i++ {
 		b.WriteString(line)
@@ -872,7 +954,7 @@ func TestImportCSVRowLimit(t *testing.T) {
 }
 
 func TestImportDatabaseUnavailable(t *testing.T) {
-	reader, err := buildXLSXReader(legacyAlumniColumnHeaders, [][]string{{"张三", "2020级"}})
+	reader, err := buildXLSXReader(legacyAlumniSheetLayout.headers(), [][]string{{"张三", "2020级"}})
 	if err != nil {
 		t.Fatalf("build xlsx: %v", err)
 	}
@@ -883,7 +965,7 @@ func TestImportDatabaseUnavailable(t *testing.T) {
 }
 
 func TestImportExplicitTargetDomainIgnoresDomainColumn(t *testing.T) {
-	reader, err := buildXLSXReader(alumniImportColumnHeaders, [][]string{
+	reader, err := buildXLSXReader(currentAlumniSheetLayout.headers(), [][]string{
 		currentRow("目标域校友", "本科", "2020级", "mpa"),
 		currentRow("不匹配校友", "硕士", "2020级", "mpa"),
 	})
@@ -917,7 +999,7 @@ func TestImportPreservesConflictingPersonalRows(t *testing.T) {
 			} else {
 				first[15], second[15] = "same@example.com", "same@example.com"
 			}
-			reader, err := buildXLSXReader(alumniImportColumnHeaders, [][]string{first, second})
+			reader, err := buildXLSXReader(currentAlumniSheetLayout.headers(), [][]string{first, second})
 			if err != nil {
 				t.Fatal(err)
 			}

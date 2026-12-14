@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -194,5 +195,83 @@ func TestExportMatchesBaseline(t *testing.T) {
 	}
 	if !reflect.DeepEqual(wantManifest, gotManifest) {
 		t.Fatalf("xlsx manifest changed:\n got %s\nwant %s", gotManifestData, wantManifestData)
+	}
+}
+
+// TestExportBaselineRoundTripsIntoImport 用 #300 固化的导出基线证明导出文件可直接回灌：
+// 表头就是当前导入模板，公式转义在导入侧恰好还原一层。
+func TestExportBaselineRoundTripsIntoImport(t *testing.T) {
+	want := baselineExportRow()
+	for _, name := range []string{"export_baseline.csv", "export_baseline.xlsx"} {
+		t.Run(name, func(t *testing.T) {
+			data, err := os.ReadFile(filepath.Join("testdata", name))
+			if err != nil {
+				t.Fatalf("read export baseline: %v", err)
+			}
+
+			store := &fakeAlumniStore{}
+			result, err := NewAlumniService(store, nil, testDataDomainStore()).Import(
+				context.Background(),
+				common.AccessContext{UserID: 1, Role: common.RoleSuperAdmin},
+				nil, // 基线行自带所属领域列
+				bytes.NewReader(data),
+			)
+			if err != nil {
+				t.Fatalf("re-import export baseline: %v", err)
+			}
+			if result.Total != 1 || result.Success != 1 || len(result.Errors) != 0 {
+				t.Fatalf("unexpected re-import result: %+v", result)
+			}
+			if len(store.batchInputs) != 1 || len(store.batchInputs[0].Enrollments) != 1 {
+				t.Fatalf("expected one profile with one enrollment, got %+v", store.batchInputs)
+			}
+
+			input := store.batchInputs[0]
+			enrollment := input.Enrollments[0]
+			if enrollment.DataDomainID != 2 {
+				t.Fatalf("data domain = %d, want 2 (mpa)", enrollment.DataDomainID)
+			}
+			got := map[string]string{
+				"name":            input.Personal.Name,
+				"gender":          stringOrEmpty(input.Personal.Gender),
+				"mobile":          stringOrEmpty(input.Personal.Mobile),
+				"email":           stringOrEmpty(input.Personal.Email),
+				"industry":        stringOrEmpty(input.Personal.Industry),
+				"work_unit":       stringOrEmpty(input.Personal.WorkUnit),
+				"position":        stringOrEmpty(input.Personal.Position),
+				"mailing_address": stringOrEmpty(input.Personal.MailingAddress),
+				"training_level":  enrollment.TrainingLevel,
+				"grade":           enrollment.Grade,
+				"class_name":      stringOrEmpty(enrollment.ClassName),
+				"cohort":          stringOrEmpty(enrollment.Cohort),
+				"counselor":       stringOrEmpty(enrollment.Counselor),
+				"mentor":          stringOrEmpty(enrollment.Mentor),
+				"major":           stringOrEmpty(enrollment.Major),
+				"training_mode":   stringOrEmpty(enrollment.TrainingMode),
+			}
+			expected := map[string]string{
+				"name":            want.Profile.Name,
+				"gender":          stringOrEmpty(want.Profile.Gender),
+				"mobile":          stringOrEmpty(want.Profile.Mobile),
+				"email":           stringOrEmpty(want.Profile.Email),
+				"industry":        stringOrEmpty(want.Profile.Industry),
+				"work_unit":       stringOrEmpty(want.Profile.WorkUnit),
+				"position":        stringOrEmpty(want.Profile.Position),
+				"mailing_address": stringOrEmpty(want.Profile.MailingAddress),
+				"training_level":  want.Enrollment.TrainingLevel,
+				"grade":           want.Enrollment.Grade,
+				"class_name":      stringOrEmpty(want.Enrollment.ClassName),
+				"cohort":          stringOrEmpty(want.Enrollment.Cohort),
+				"counselor":       stringOrEmpty(want.Enrollment.Counselor),
+				"mentor":          stringOrEmpty(want.Enrollment.Mentor),
+				"major":           stringOrEmpty(want.Enrollment.Major),
+				"training_mode":   stringOrEmpty(want.Enrollment.TrainingMode),
+			}
+			for field, value := range got {
+				if value != expected[field] {
+					t.Errorf("%s = %q, want %q", field, value, expected[field])
+				}
+			}
+		})
 	}
 }
