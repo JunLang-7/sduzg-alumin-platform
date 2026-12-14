@@ -13,6 +13,7 @@ import (
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/do"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/dto"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/model"
+	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/visibility"
 	"github.com/xuri/excelize/v2"
 )
 
@@ -313,6 +314,114 @@ func TestImportWritesAuditWithoutProfileValues(t *testing.T) {
 	}
 	if _, ok := detail.BatchCreatedAlumni[0].FieldValues["work_unit"]; ok {
 		t.Fatalf("sensitive work unit was persisted in import detail: %+v", detail.BatchCreatedAlumni[0].FieldValues)
+	}
+}
+
+func TestAuditManagementScopeRendersScope(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		scope visibility.Scope
+		want  string
+	}{
+		{name: "all", scope: visibility.All(), want: defaultAuditScope},
+		{name: "none", scope: visibility.None(), want: defaultAuditScope},
+		{name: "single domain", scope: visibility.Of([]uint64{2}), want: "MPA专业学位研究生"},
+		{name: "multiple domains", scope: visibility.Of([]uint64{1, 3}), want: "本科生、学术学位研究生"},
+		{name: "unknown domain", scope: visibility.Of([]uint64{99}), want: defaultAuditScope},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := NewAlumniService(&fakeAlumniStore{}, nil, testDataDomainStore())
+			if got := svc.auditManagementScope(context.Background(), tc.scope); got != tc.want {
+				t.Fatalf("auditManagementScope(%+v) = %q, want %q", tc.scope, got, tc.want)
+			}
+		})
+	}
+
+	// 未注入数据域仓储时仍返回默认文案，不阻断导入审计。
+	withoutDomains := NewAlumniService(&fakeAlumniStore{}, nil)
+	if got := withoutDomains.auditManagementScope(context.Background(), visibility.Of([]uint64{1})); got != defaultAuditScope {
+		t.Fatalf("scope name without domain store = %q, want %q", got, defaultAuditScope)
+	}
+}
+
+func TestAuditManagementScopeFollowsDataDomainDisplayOrder(t *testing.T) {
+	// 数据域的配置展示顺序与 ID 顺序相反：ID 1/2/3 展示为 学术、MPA、本科。
+	reversed := &fakeImportDataDomainStore{domains: []*model.DataDomain{
+		{ID: 3, Code: common.DataDomainAcademicGraduate, Name: "学术学位研究生", Status: common.DataDomainStatusActive},
+		{ID: 2, Code: common.DataDomainMPA, Name: "MPA专业学位研究生", Status: common.DataDomainStatusActive},
+		{ID: 1, Code: common.DataDomainUndergraduate, Name: "本科生", Status: common.DataDomainStatusActive},
+	}}
+	svc := NewAlumniService(&fakeAlumniStore{}, nil, reversed)
+
+	if got, want := svc.auditManagementScope(context.Background(), visibility.Of([]uint64{1, 2})), "MPA专业学位研究生、本科生"; got != want {
+		t.Fatalf("management scope = %q, want display order %q", got, want)
+	}
+	if got, want := svc.auditManagementScope(context.Background(), visibility.Of([]uint64{1, 2, 3})), "学术学位研究生、MPA专业学位研究生、本科生"; got != want {
+		t.Fatalf("management scope = %q, want display order %q", got, want)
+	}
+}
+
+func TestImportAuditManagementScopeUsesImportedDomains(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		access  common.AccessContext
+		target  *uint64
+		headers []string
+		rows    [][]string
+		want    string
+	}{
+		{
+			name: "per-row domains for multi-domain admin",
+			// 授权域包含学术学位研究生，但本次只导入本科与 MPA，文案不得出现未导入的域。
+			access:  common.AccessContext{UserID: 7, Role: common.RoleAdmin, DomainIDs: []uint64{1, 2, 3}},
+			headers: alumniImportColumnHeaders,
+			rows: [][]string{
+				currentRow("本科生校友", "本科", "2020级", common.DataDomainUndergraduate),
+				currentRow("MPA校友", "硕士", "2021级", common.DataDomainMPA),
+			},
+			want: "本科生、MPA专业学位研究生",
+		},
+		{
+			name:    "explicit target domain for super admin",
+			access:  common.AccessContext{UserID: 7, Role: common.RoleSuperAdmin},
+			target:  new(uint64(2)),
+			headers: legacyAlumniColumnHeaders,
+			rows:    [][]string{{"张三", "2020级"}},
+			want:    "MPA专业学位研究生",
+		},
+		{
+			name:    "single domain admin without target",
+			access:  common.AccessContext{UserID: 7, Role: common.RoleAdmin, DomainIDs: []uint64{2}},
+			headers: legacyAlumniColumnHeaders,
+			rows:    [][]string{{"李四", "2020级"}},
+			want:    "MPA专业学位研究生",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reader, err := buildXLSXReader(tc.headers, tc.rows)
+			if err != nil {
+				t.Fatalf("build xlsx: %v", err)
+			}
+			store := &fakeAlumniStore{}
+			svc := NewAlumniService(store, nil, testDataDomainStore())
+			result, err := svc.Import(context.Background(), tc.access, tc.target, reader)
+			if err != nil {
+				t.Fatalf("Import() error = %v", err)
+			}
+			if result.Success != len(tc.rows) || store.batchAudit == nil || store.batchAudit.Detail == nil {
+				t.Fatalf("expected import audit log for every row, result=%+v log=%+v", result, store.batchAudit)
+			}
+			var detail importAuditDetail
+			if err := json.Unmarshal([]byte(*store.batchAudit.Detail), &detail); err != nil {
+				t.Fatalf("parse import audit detail: %v", err)
+			}
+			if detail.ManagementScope != tc.want {
+				t.Fatalf("import management scope = %q, want %q", detail.ManagementScope, tc.want)
+			}
+			if len(detail.DataDomainIDs) == 0 {
+				t.Fatalf("import audit lost its data domain ids: %+v", detail)
+			}
+		})
 	}
 }
 

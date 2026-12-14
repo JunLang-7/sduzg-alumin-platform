@@ -3,11 +3,13 @@ package repository
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/common"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/do"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/model"
+	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/visibility"
 	"gorm.io/gorm"
 )
 
@@ -73,17 +75,16 @@ func TestAuditCrossDomainCorrectionRequiresBothSides(t *testing.T) {
 
 		repo := NewAuditRepository(tx)
 		ctx := context.Background()
-		listFor := func(domainIDs ...uint64) []uint64 {
+		listFor := func(scope visibility.Scope) []uint64 {
 			items, total, err := repo.List(ctx, do.AuditQuery{
-				Page:                  common.PageQuery{Page: 1, PageSize: 50},
-				RestrictToDataDomains: true,
-				DataDomainIDs:         domainIDs,
-			})
+				// 集成测试与其他包共用一个数据库，可能会有额外日志，取最大页避免漏掉种子事件。
+				Page: common.PageQuery{Page: 1, PageSize: common.MaxPageSize},
+			}, scope)
 			if err != nil {
-				t.Fatalf("list audit for domains %v: %v", domainIDs, err)
+				t.Fatalf("list audit for scope %+v: %v", scope, err)
 			}
-			if int(total) != len(items) {
-				t.Fatalf("total %d != items %d", total, len(items))
+			if total < int64(len(items)) {
+				t.Fatalf("total %d < items %d", total, len(items))
 			}
 			ids := make([]uint64, 0, len(items))
 			for _, item := range items {
@@ -101,29 +102,54 @@ func TestAuditCrossDomainCorrectionRequiresBothSides(t *testing.T) {
 			}
 			return false
 		}
+		containsAll := func(ids []uint64, targets ...uint64) bool {
+			for _, target := range targets {
+				if !contains(ids, target) {
+					return false
+				}
+			}
+			return true
+		}
 
-		if ids := listFor(academic.ID); contains(ids, crossID) {
+		academicScope := visibility.Of([]uint64{academic.ID})
+		mpaScope := visibility.Of([]uint64{mpa.ID})
+		dualScope := visibility.Of([]uint64{mpa.ID, academic.ID})
+
+		if ids := listFor(academicScope); contains(ids, crossID) {
 			t.Errorf("single-sided target domain admin must not read cross-domain correction event: %v", ids)
 		}
-		if ids := listFor(mpa.ID); contains(ids, crossID) {
+		if ids := listFor(mpaScope); contains(ids, crossID) {
 			t.Errorf("single-sided source domain admin must not read cross-domain correction event: %v", ids)
 		}
-		if ids := listFor(academic.ID, mpa.ID); !contains(ids, crossID) {
+		if ids := listFor(dualScope); !contains(ids, crossID) {
 			t.Errorf("dual-sided admin should read cross-domain correction event: %v", ids)
 		}
-		if ids := listFor(academic.ID); !contains(ids, logs[2].ID) {
+		if ids := listFor(academicScope); !contains(ids, logs[2].ID) {
 			t.Errorf("target domain admin should read same-domain updates: %v", ids)
 		}
-		if ids := listFor(mpa.ID); !contains(ids, logs[0].ID) {
+		if ids := listFor(mpaScope); !contains(ids, logs[0].ID) {
 			t.Errorf("scoped admin should read own-domain updates: %v", ids)
+		}
+		if ids := listFor(visibility.None()); len(ids) != 0 {
+			t.Errorf("admin without visible domains must get an empty history: %v", ids)
+		}
+		// 同库还有其他包写入的日志，只要求超管能看到本用例的三条种子事件。
+		if ids := listFor(visibility.All()); !containsAll(ids, logs[0].ID, logs[1].ID, logs[2].ID) {
+			t.Errorf("super admin should read every seeded event, got %v", ids)
 		}
 
 		// 详情接口复用同一过滤条件，同样不能返回单侧不可见的更正事件。
-		if _, err := repo.GetByID(ctx, crossID, do.AuditQuery{RestrictToDataDomains: true, DataDomainIDs: []uint64{academic.ID}}); err == nil {
+		if _, err := repo.GetByID(ctx, crossID, do.AuditQuery{}, academicScope); err == nil {
 			t.Errorf("detail endpoint leaked cross-domain correction event to a single-sided admin")
 		}
-		if _, err := repo.GetByID(ctx, crossID, do.AuditQuery{RestrictToDataDomains: true, DataDomainIDs: []uint64{mpa.ID, academic.ID}}); err != nil {
+		if _, err := repo.GetByID(ctx, crossID, do.AuditQuery{}, dualScope); err != nil {
 			t.Errorf("dual-sided admin should read correction detail, got %v", err)
+		}
+		if _, err := repo.GetByID(ctx, crossID, do.AuditQuery{}, visibility.None()); !errors.Is(err, common.ErrAuditNotFound) {
+			t.Errorf("detail without visible domains = %v, want ErrAuditNotFound", err)
+		}
+		if _, err := repo.GetByID(ctx, crossID, do.AuditQuery{}, visibility.All()); err != nil {
+			t.Errorf("super admin should read correction detail, got %v", err)
 		}
 
 		return rollback

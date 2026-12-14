@@ -579,6 +579,8 @@ func (s *AlumniService) importAuditMetadata(ctx context.Context, inputs []do.Alu
 	}
 	sort.Slice(domainIDs, func(i, j int) bool { return domainIDs[i] < domainIDs[j] })
 
+	// 管理范围名称按本次实际导入的学籍数据域生成，保持历史文案一致；
+	// 授权校验仍由调用方基于请求 Scope 完成。
 	return importAuditDetail{
 		SchemaVersion:             1,
 		DataDomainIDs:             domainIDs,
@@ -588,7 +590,7 @@ func (s *AlumniService) importAuditMetadata(ctx context.Context, inputs []do.Alu
 		SensitiveFieldsIncluded:   sensitiveFieldsIncluded,
 		TargetName:                "校友档案批量导入",
 		TargetMeta:                fmt.Sprintf("%d 条校友档案", result.Success),
-		ManagementScope:           s.importManagementScope(ctx, domainIDs),
+		ManagementScope:           s.auditManagementScope(ctx, visibility.Of(domainIDs)),
 		Source:                    "admin_import",
 		Reason:                    "导入校友档案",
 		Status:                    "applied",
@@ -654,14 +656,20 @@ func buildImportAudit(operator common.AccessContext, inputs []do.AlumniCreateInp
 	}, nil
 }
 
-func (s *AlumniService) importManagementScope(ctx context.Context, domainIDs []uint64) string {
-	if len(domainIDs) == 0 || s.dataDomains == nil {
+// auditManagementScope 把统一的数据域范围渲染为审计明细里的管理范围名称。
+// 范围本身仍由 visibility.Scope 决定，这里只负责 ID 到名称的映射；
+// 无可见域、范围不受限或名称缺失时沿用默认文案。
+func (s *AlumniService) auditManagementScope(ctx context.Context, scope visibility.Scope) string {
+	filterKind, domainIDs := scope.Filter()
+	if filterKind != visibility.FilterSet || s.dataDomains == nil {
 		return defaultAuditScope
 	}
 	domains, err := s.dataDomains.ListActiveDataDomains(ctx)
 	if err != nil {
 		return defaultAuditScope
 	}
+	// Scope 只负责成员判断；名称按数据域配置的展示顺序拼接，避免同一组域
+	// 因 ID 顺序与展示顺序不同而存出两种文案，破坏历史筛选的精确匹配。
 	wanted := make(map[uint64]struct{}, len(domainIDs))
 	for _, id := range domainIDs {
 		wanted[id] = struct{}{}
@@ -671,9 +679,10 @@ func (s *AlumniService) importManagementScope(ctx context.Context, domainIDs []u
 		if domain == nil {
 			continue
 		}
-		if _, ok := wanted[domain.ID]; ok {
-			names = append(names, domain.Name)
+		if _, ok := wanted[domain.ID]; !ok || domain.Name == "" {
+			continue
 		}
+		names = append(names, domain.Name)
 	}
 	if len(names) == 0 {
 		return defaultAuditScope

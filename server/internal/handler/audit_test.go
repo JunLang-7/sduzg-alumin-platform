@@ -12,6 +12,7 @@ import (
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/middleware"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/repository"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/service"
+	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/visibility"
 	"github.com/gin-gonic/gin"
 )
 
@@ -19,12 +20,12 @@ type handlerAuditStore struct {
 	query do.AuditQuery
 }
 
-func (s *handlerAuditStore) List(_ context.Context, query do.AuditQuery) ([]repository.AuditEntry, int64, error) {
+func (s *handlerAuditStore) List(_ context.Context, query do.AuditQuery, _ visibility.Scope) ([]repository.AuditEntry, int64, error) {
 	s.query = query
 	return []repository.AuditEntry{}, 0, nil
 }
 
-func (s *handlerAuditStore) GetByID(context.Context, uint64, do.AuditQuery) (*repository.AuditEntry, error) {
+func (s *handlerAuditStore) GetByID(context.Context, uint64, do.AuditQuery, visibility.Scope) (*repository.AuditEntry, error) {
 	return nil, nil
 }
 
