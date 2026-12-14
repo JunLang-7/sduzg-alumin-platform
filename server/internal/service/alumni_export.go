@@ -20,59 +20,6 @@ import (
 	"go.uber.org/zap"
 )
 
-// alumniSheetColumn 是导入/导出表的一列：表头与取值只在这里声明。
-// 导入侧将在后续工单复用同一份定义；当前先驱动导出与模板。
-type alumniSheetColumn struct {
-	header string
-	value  func(row do.AlumniExportRow, domainCode string) string
-}
-
-// alumniSheetColumns 是当前导出/模板列：一行一段学籍，个人信息重复填充。
-var alumniSheetColumns = []alumniSheetColumn{
-	{header: "姓名", value: func(row do.AlumniExportRow, _ string) string { return row.Profile.Name }},
-	{header: "培养层次", value: func(row do.AlumniExportRow, _ string) string {
-		return TrainingLevelLabel(row.Enrollment.TrainingLevel)
-	}},
-	{header: "年级", value: func(row do.AlumniExportRow, _ string) string { return row.Enrollment.Grade }},
-	{header: "班级", value: func(row do.AlumniExportRow, _ string) string { return stringOrEmpty(row.Enrollment.ClassName) }},
-	{header: "届数", value: func(row do.AlumniExportRow, _ string) string { return stringOrEmpty(row.Enrollment.Cohort) }},
-	{header: "辅导员", value: func(row do.AlumniExportRow, _ string) string { return stringOrEmpty(row.Enrollment.Counselor) }},
-	{header: "导师", value: func(row do.AlumniExportRow, _ string) string { return stringOrEmpty(row.Enrollment.Mentor) }},
-	{header: "专业", value: func(row do.AlumniExportRow, _ string) string { return stringOrEmpty(row.Enrollment.Major) }},
-	{header: "培养方式", value: func(row do.AlumniExportRow, _ string) string { return stringOrEmpty(row.Enrollment.TrainingMode) }},
-	{header: "行业", value: func(row do.AlumniExportRow, _ string) string { return stringOrEmpty(row.Profile.Industry) }},
-	{header: "工作单位", value: func(row do.AlumniExportRow, _ string) string { return stringOrEmpty(row.Profile.WorkUnit) }},
-	{header: "职务", value: func(row do.AlumniExportRow, _ string) string { return stringOrEmpty(row.Profile.Position) }},
-	{header: "通讯地址", value: func(row do.AlumniExportRow, _ string) string { return stringOrEmpty(row.Profile.MailingAddress) }},
-	{header: "性别", value: func(row do.AlumniExportRow, _ string) string { return stringOrEmpty(row.Profile.Gender) }},
-	{header: "手机号", value: func(row do.AlumniExportRow, _ string) string { return stringOrEmpty(row.Profile.Mobile) }},
-	{header: "邮箱", value: func(row do.AlumniExportRow, _ string) string { return stringOrEmpty(row.Profile.Email) }},
-	{header: "所属领域", value: func(_ do.AlumniExportRow, domainCode string) string { return domainCode }},
-}
-
-func sheetHeaders(columns []alumniSheetColumn) []string {
-	headers := make([]string, len(columns))
-	for i, column := range columns {
-		headers[i] = column.header
-	}
-	return headers
-}
-
-// alumniExportColumnHeaders 由列定义派生，导出与模板共用同一顺序。
-var alumniExportColumnHeaders = sheetHeaders(alumniSheetColumns)
-
-// legacyAlumniColumnHeaders 是不含所属领域的 15 列历史模板顺序，仍可导入。
-var legacyAlumniColumnHeaders = []string{
-	"姓名", "年级", "班级", "届数", "辅导员", "导师", "专业", "培养方式",
-	"行业", "工作单位", "职务", "通讯地址", "性别", "手机号", "邮箱",
-}
-
-// legacyDomainColumnHeaders 是 16 列历史模板（15 列 + 所属领域）。
-var legacyDomainColumnHeaders = append(append([]string{}, legacyAlumniColumnHeaders...), "所属领域")
-
-// alumniImportColumnHeaders 保持与当前导出列一致，导出文件可直接回灌。
-var alumniImportColumnHeaders = append([]string{}, alumniExportColumnHeaders...)
-
 func stringOrEmpty(s *string) string {
 	if s == nil {
 		return ""
