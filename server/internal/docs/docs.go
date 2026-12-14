@@ -72,8 +72,20 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.Body"
                         }
                     },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "403": {
                         "description": "权限不足",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -195,8 +207,26 @@ const docTemplate = `{
                             "type": "file"
                         }
                     },
+                    "400": {
+                        "description": "查询参数不正确",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "403": {
                         "description": "权限不足",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -268,8 +298,20 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.Body"
                         }
                     },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "403": {
                         "description": "权限不足",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -374,6 +416,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.Body"
                         }
                     },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "403": {
                         "description": "权限不足，或档案不在可访问数据域内",
                         "schema": {
@@ -381,13 +429,19 @@ const docTemplate = `{
                         }
                     },
                     "404": {
-                        "description": "对应校友不存在",
+                        "description": "对应校友、学籍或文件不存在",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
                     },
                     "409": {
-                        "description": "版本冲突或至少保留一段有效学籍",
+                        "description": "版本冲突、至少保留一段有效学籍，或该校友档案暂不支持整人删除",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -441,6 +495,18 @@ const docTemplate = `{
                             ]
                         }
                     },
+                    "400": {
+                        "description": "校友 ID 无效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "403": {
                         "description": "权限不足，或档案不在可访问数据域内",
                         "schema": {
@@ -449,6 +515,18 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "对应校友不存在",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "409": {
+                        "description": "多段学籍，或存在无权维护的历史学籍，无法整人删除",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -525,7 +603,13 @@ const docTemplate = `{
                         }
                     },
                     "400": {
-                        "description": "校友 ID 无效，或 file_type、original_name、mime_type 缺失",
+                        "description": "校友或学籍 ID 无效，或 file_type、original_name、mime_type 缺失",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "401": {
+                        "description": "未登录或令牌失效",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -537,7 +621,7 @@ const docTemplate = `{
                         }
                     },
                     "404": {
-                        "description": "对应校友不存在",
+                        "description": "对应校友或学籍不存在",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -550,6 +634,12 @@ const docTemplate = `{
                     },
                     "415": {
                         "description": "不支持的文件类型，仅允许 PDF、Word、JPG、PNG",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -620,6 +710,18 @@ const docTemplate = `{
                             ]
                         }
                     },
+                    "400": {
+                        "description": "校友、学籍或文件 ID 无效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "403": {
                         "description": "权限不足",
                         "schema": {
@@ -634,6 +736,12 @@ const docTemplate = `{
                     },
                     "409": {
                         "description": "正式附件不能通过草稿删除接口移除",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -704,6 +812,18 @@ const docTemplate = `{
                             ]
                         }
                     },
+                    "400": {
+                        "description": "校友、学籍或文件 ID 无效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "403": {
                         "description": "权限不足",
                         "schema": {
@@ -711,13 +831,19 @@ const docTemplate = `{
                         }
                     },
                     "404": {
-                        "description": "文件记录不存在或未完成上传，或对应校友不存在",
+                        "description": "文件记录不存在或未完成上传，或对应校友、学籍不存在",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
                     },
                     "413": {
                         "description": "文件大小超过限制（最大 50MB）",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -788,6 +914,18 @@ const docTemplate = `{
                             ]
                         }
                     },
+                    "400": {
+                        "description": "校友、学籍或文件 ID 无效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "403": {
                         "description": "权限不足",
                         "schema": {
@@ -796,6 +934,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "文件不存在",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -858,6 +1002,18 @@ const docTemplate = `{
                             ]
                         }
                     },
+                    "400": {
+                        "description": "校友 ID 无效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "403": {
                         "description": "权限不足",
                         "schema": {
@@ -865,7 +1021,13 @@ const docTemplate = `{
                         }
                     },
                     "404": {
-                        "description": "对应校友不存在",
+                        "description": "对应校友、学籍或文件不存在",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -1329,6 +1491,12 @@ const docTemplate = `{
                             ]
                         }
                     },
+                    "400": {
+                        "description": "查询参数不正确",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "401": {
                         "description": "未登录或令牌失效",
                         "schema": {
@@ -1337,6 +1505,12 @@ const docTemplate = `{
                     },
                     "403": {
                         "description": "非管理员，或数据域不在可访问范围",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -1402,6 +1576,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.Body"
                         }
                     },
+                    "500": {
+                        "description": "服务器内部错误",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "503": {
                         "description": "数据库不可用",
                         "schema": {
@@ -1457,6 +1637,12 @@ const docTemplate = `{
                             ]
                         }
                     },
+                    "400": {
+                        "description": "参数不正确",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "401": {
                         "description": "未登录或用户不存在",
                         "schema": {
@@ -1471,6 +1657,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "对应校友不存在",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -1596,6 +1788,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.Body"
                         }
                     },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "403": {
                         "description": "权限不足，或档案不在可访问数据域内",
                         "schema": {
@@ -1604,6 +1802,18 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "对应校友不存在",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "409": {
+                        "description": "该校友档案暂不支持整人删除",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }

@@ -1,11 +1,9 @@
 package handler
 
 import (
-	"errors"
 	"net/http"
 	"strconv"
 
-	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/common"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/dto"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/middleware"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/response"
@@ -45,11 +43,13 @@ func NewAlumniFileHandler(fileService *service.AlumniFileService) *AlumniFileHan
 //	@Param			enrollmentId	path		integer							true	"学籍段 ID"
 //	@Param			request			body		dto.AlumniFileUploadURLRequest	true	"文件类型与元信息"
 //	@Success		200		{object}	response.Body{data=dto.AlumniFileUploadURLResponse}
-//	@Failure		400		{object}	response.Body	"校友 ID 无效，或 file_type、original_name、mime_type 缺失"
+//	@Failure		400		{object}	response.Body	"校友或学籍 ID 无效，或 file_type、original_name、mime_type 缺失"
+//	@Failure		401		{object}	response.Body	"未登录或令牌失效"
 //	@Failure		403		{object}	response.Body	"权限不足，或档案不在可访问数据域内"
-//	@Failure		404		{object}	response.Body	"对应校友不存在"
+//	@Failure		404		{object}	response.Body	"对应校友或学籍不存在"
 //	@Failure		413		{object}	response.Body	"文件大小超过限制（最大 50MB）"
 //	@Failure		415		{object}	response.Body	"不支持的文件类型，仅允许 PDF、Word、JPG、PNG"
+//	@Failure		500		{object}	response.Body	"服务器内部错误"
 //	@Failure		503		{object}	response.Body	"存储或数据库不可用"
 //	@Security		BearerAuth
 //	@Router			/admin/alumni/{id}/enrollments/{enrollmentId}/files/upload-url [post]
@@ -78,12 +78,11 @@ func (h *AlumniFileHandler) RequestUpload(c *gin.Context) {
 	}
 
 	result, err := h.fileService.GenerateUploadURL(c.Request.Context(), *access, alumniID, enrollmentID, req.FileType, req.OriginalName, req.MimeType)
-	if err == nil {
-		response.JSON(c, http.StatusOK, response.CodeSuccess, "success", result)
+	if err != nil {
+		respondErrorWith(c, err, uploadFileErrors)
 		return
 	}
-
-	h.writeUploadError(c, err)
+	response.JSON(c, http.StatusOK, response.CodeSuccess, "success", result)
 }
 
 // ConfirmUpload 确认直传完成 POST /admin/alumni/:id/files/:fileId/confirm
@@ -97,9 +96,12 @@ func (h *AlumniFileHandler) RequestUpload(c *gin.Context) {
 //	@Param			enrollmentId	path		integer	true	"学籍段 ID"
 //	@Param			fileId			path		integer	true	"文件记录 ID"
 //	@Success		200				{object}	response.Body{data=dto.AlumniFileUploadResponse}
+//	@Failure		400		{object}	response.Body	"校友、学籍或文件 ID 无效"
+//	@Failure		401		{object}	response.Body	"未登录或令牌失效"
 //	@Failure		403		{object}	response.Body	"权限不足"
-//	@Failure		404		{object}	response.Body	"文件记录不存在或未完成上传，或对应校友不存在"
+//	@Failure		404		{object}	response.Body	"文件记录不存在或未完成上传，或对应校友、学籍不存在"
 //	@Failure		413		{object}	response.Body	"文件大小超过限制（最大 50MB）"
+//	@Failure		500		{object}	response.Body	"服务器内部错误"
 //	@Failure		503		{object}	response.Body	"存储或数据库不可用"
 //	@Security		BearerAuth
 //	@Router			/admin/alumni/{id}/enrollments/{enrollmentId}/files/{fileId}/confirm [post]
@@ -128,27 +130,11 @@ func (h *AlumniFileHandler) ConfirmUpload(c *gin.Context) {
 	}
 
 	result, err := h.fileService.ConfirmUpload(c.Request.Context(), *access, alumniID, enrollmentID, fileID)
-	if err == nil {
-		response.Success(c, result)
+	if err != nil {
+		respondErrorWith(c, err, confirmUploadErrors)
 		return
 	}
-
-	switch {
-	case errors.Is(err, common.ErrFileNotFound):
-		response.Fail(c, http.StatusNotFound, response.CodeFileNotFound, "文件记录不存在或未完成上传")
-	case errors.Is(err, common.ErrAlumniNotFound), errors.Is(err, common.ErrEnrollmentNotFound):
-		response.Fail(c, http.StatusNotFound, response.CodeNotFound, "对应校友或学籍不存在")
-	case errors.Is(err, common.ErrFileTooLarge):
-		response.Fail(c, http.StatusRequestEntityTooLarge, response.CodeFileTooLarge, "文件大小超过限制（最大 50MB）")
-	case errors.Is(err, common.ErrStorageUnavailable):
-		response.Fail(c, http.StatusServiceUnavailable, response.CodeServiceUnavailable, "存储服务不可用")
-	case errors.Is(err, common.ErrDatabaseUnavailable):
-		response.Fail(c, http.StatusServiceUnavailable, response.CodeServiceUnavailable, "数据库服务不可用")
-	case errors.Is(err, common.ErrPermissionDenied):
-		response.Fail(c, http.StatusForbidden, response.CodeForbidden, "权限不足")
-	default:
-		response.Fail(c, http.StatusInternalServerError, response.CodeInternalError, "确认上传失败")
-	}
+	response.Success(c, result)
 }
 
 // ListFiles 查看文件列表 GET /admin/alumni/:id/files（管理员专用）
@@ -160,8 +146,11 @@ func (h *AlumniFileHandler) ConfirmUpload(c *gin.Context) {
 //	@Param			id				path		integer	true	"校友档案 ID"
 //	@Param			include_draft	query		boolean	false	"是否包含未保存的草稿文件，管理端编辑弹窗使用"
 //	@Success		200				{object}	response.Body{data=dto.AlumniFileListResponse}
+//	@Failure		400	{object}	response.Body	"校友 ID 无效"
+//	@Failure		401	{object}	response.Body	"未登录或令牌失效"
 //	@Failure		403	{object}	response.Body	"权限不足"
-//	@Failure		404	{object}	response.Body	"对应校友不存在"
+//	@Failure		404	{object}	response.Body	"对应校友、学籍或文件不存在"
+//	@Failure		500	{object}	response.Body	"服务器内部错误"
 //	@Failure		503	{object}	response.Body	"存储或数据库不可用"
 //	@Security		BearerAuth
 //	@Router			/admin/alumni/{id}/files [get]
@@ -180,11 +169,11 @@ func (h *AlumniFileHandler) ListFiles(c *gin.Context) {
 
 	includeDrafts := c.Query("include_draft") == "true"
 	result, err := h.fileService.ListFiles(c.Request.Context(), *access, alumniID, includeDrafts)
-	if err == nil {
-		response.Success(c, result)
+	if err != nil {
+		respondErrorWith(c, err, listFilesErrors)
 		return
 	}
-	h.writeFileError(c, err, "获取文件列表失败")
+	response.Success(c, result)
 }
 
 // DownloadURL 获取预签名下载 URL GET /admin/alumni/:id/files/:fileId/download
@@ -198,8 +187,11 @@ func (h *AlumniFileHandler) ListFiles(c *gin.Context) {
 //	@Param			enrollmentId	path		integer	true	"学籍段 ID"
 //	@Param			fileId			path		integer	true	"文件记录 ID"
 //	@Success		200				{object}	response.Body{data=dto.AlumniFileDownloadURLResponse}
+//	@Failure		400		{object}	response.Body	"校友、学籍或文件 ID 无效"
+//	@Failure		401		{object}	response.Body	"未登录或令牌失效"
 //	@Failure		403		{object}	response.Body	"权限不足"
 //	@Failure		404		{object}	response.Body	"文件不存在"
+//	@Failure		500		{object}	response.Body	"服务器内部错误"
 //	@Failure		503		{object}	response.Body	"存储或数据库不可用"
 //	@Security		BearerAuth
 //	@Router			/admin/alumni/{id}/enrollments/{enrollmentId}/files/{fileId}/download [get]
@@ -229,26 +221,9 @@ func (h *AlumniFileHandler) DownloadURL(c *gin.Context) {
 
 	result, err := h.fileService.GenerateDownloadURL(c.Request.Context(), *access, alumniID, enrollmentID, fileID)
 	if err != nil {
-		if errors.Is(err, common.ErrFileNotFound) || errors.Is(err, common.ErrAlumniNotFound) || errors.Is(err, common.ErrEnrollmentNotFound) {
-			response.Fail(c, http.StatusNotFound, response.CodeFileNotFound, "文件不存在")
-			return
-		}
-		if errors.Is(err, common.ErrStorageUnavailable) {
-			response.Fail(c, http.StatusServiceUnavailable, response.CodeServiceUnavailable, "存储服务不可用")
-			return
-		}
-		if errors.Is(err, common.ErrDatabaseUnavailable) {
-			response.Fail(c, http.StatusServiceUnavailable, response.CodeServiceUnavailable, "数据库服务不可用")
-			return
-		}
-		if errors.Is(err, common.ErrPermissionDenied) {
-			response.Fail(c, http.StatusForbidden, response.CodeForbidden, "权限不足")
-			return
-		}
-		response.Fail(c, http.StatusInternalServerError, response.CodeInternalError, "获取下载链接失败")
+		respondErrorWith(c, err, downloadFileErrors)
 		return
 	}
-
 	response.Success(c, result)
 }
 
@@ -262,9 +237,12 @@ func (h *AlumniFileHandler) DownloadURL(c *gin.Context) {
 //	@Param			enrollmentId	path		integer	true	"学籍段 ID"
 //	@Param			fileId			path		integer	true	"文件记录 ID"
 //	@Success		200				{object}	response.Body{data=dto.DeletedResult}
+//	@Failure		400				{object}	response.Body	"校友、学籍或文件 ID 无效"
+//	@Failure		401				{object}	response.Body	"未登录或令牌失效"
 //	@Failure		403				{object}	response.Body	"权限不足"
 //	@Failure		404				{object}	response.Body	"文件不存在"
 //	@Failure		409				{object}	response.Body	"正式附件不能通过草稿删除接口移除"
+//	@Failure		500				{object}	response.Body	"服务器内部错误"
 //	@Failure		503				{object}	response.Body	"数据库不可用"
 //	@Security		BearerAuth
 //	@Router			/admin/alumni/{id}/enrollments/{enrollmentId}/files/{fileId} [delete]
@@ -293,55 +271,9 @@ func (h *AlumniFileHandler) Delete(c *gin.Context) {
 	}
 
 	err = h.fileService.DeleteDraftFile(c.Request.Context(), *access, alumniID, enrollmentID, fileID)
-	if err == nil {
-		response.Success(c, dto.DeletedResult{Deleted: true})
+	if err != nil {
+		respondErrorWith(c, err, deleteFileErrors)
 		return
 	}
-
-	switch {
-	case errors.Is(err, common.ErrFileNotFound), errors.Is(err, common.ErrAlumniNotFound), errors.Is(err, common.ErrEnrollmentNotFound):
-		response.Fail(c, http.StatusNotFound, response.CodeFileNotFound, "文件不存在")
-	case errors.Is(err, common.ErrFileNotDraft):
-		response.Fail(c, http.StatusConflict, response.CodeConflict, "正式附件需通过保存全部修改移除")
-	case errors.Is(err, common.ErrPermissionDenied):
-		response.Fail(c, http.StatusForbidden, response.CodeForbidden, "权限不足")
-	case errors.Is(err, common.ErrDatabaseUnavailable):
-		response.Fail(c, http.StatusServiceUnavailable, response.CodeServiceUnavailable, "数据库服务不可用")
-	default:
-		response.Fail(c, http.StatusInternalServerError, response.CodeInternalError, "删除失败")
-	}
-}
-
-func (h *AlumniFileHandler) writeUploadError(c *gin.Context, err error) {
-	switch {
-	case errors.Is(err, common.ErrFileTypeNotAllowed):
-		response.Fail(c, http.StatusUnsupportedMediaType, response.CodeFileTypeNotAllowed, "不支持的文件类型，仅允许 PDF、Word、JPG、PNG")
-	case errors.Is(err, common.ErrFileTooLarge):
-		response.Fail(c, http.StatusRequestEntityTooLarge, response.CodeFileTooLarge, "文件大小超过限制（最大 50MB）")
-	case errors.Is(err, common.ErrAlumniNotFound), errors.Is(err, common.ErrEnrollmentNotFound):
-		response.Fail(c, http.StatusNotFound, response.CodeNotFound, "对应校友或学籍不存在")
-	case errors.Is(err, common.ErrPermissionDenied):
-		response.Fail(c, http.StatusForbidden, response.CodeForbidden, "权限不足")
-	case errors.Is(err, common.ErrStorageUnavailable):
-		response.Fail(c, http.StatusServiceUnavailable, response.CodeServiceUnavailable, "存储服务不可用")
-	case errors.Is(err, common.ErrDatabaseUnavailable):
-		response.Fail(c, http.StatusServiceUnavailable, response.CodeServiceUnavailable, "数据库服务不可用")
-	default:
-		response.Fail(c, http.StatusInternalServerError, response.CodeInternalError, "文件上传失败")
-	}
-}
-
-func (h *AlumniFileHandler) writeFileError(c *gin.Context, err error, fallback string) {
-	switch {
-	case errors.Is(err, common.ErrAlumniNotFound), errors.Is(err, common.ErrEnrollmentNotFound), errors.Is(err, common.ErrFileNotFound):
-		response.Fail(c, http.StatusNotFound, response.CodeNotFound, "对应校友、学籍或文件不存在")
-	case errors.Is(err, common.ErrPermissionDenied):
-		response.Fail(c, http.StatusForbidden, response.CodeForbidden, "权限不足")
-	case errors.Is(err, common.ErrStorageUnavailable):
-		response.Fail(c, http.StatusServiceUnavailable, response.CodeServiceUnavailable, "存储服务不可用")
-	case errors.Is(err, common.ErrDatabaseUnavailable):
-		response.Fail(c, http.StatusServiceUnavailable, response.CodeServiceUnavailable, "数据库服务不可用")
-	default:
-		response.Fail(c, http.StatusInternalServerError, response.CodeInternalError, fallback)
-	}
+	response.Success(c, dto.DeletedResult{Deleted: true})
 }
