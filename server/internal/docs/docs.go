@@ -1155,8 +1155,20 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.Body"
                         }
                     },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "403": {
                         "description": "权限不足",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "操作历史加载失败",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -1225,6 +1237,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.Body"
                         }
                     },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "403": {
                         "description": "权限不足，或记录不在可访问数据域内",
                         "schema": {
@@ -1233,6 +1251,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "操作记录不存在",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "操作详情加载失败",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -1307,8 +1331,20 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.Body"
                         }
                     },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "403": {
                         "description": "非管理员，或未分配任何数据域",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -1356,8 +1392,20 @@ const docTemplate = `{
                             ]
                         }
                     },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "403": {
                         "description": "非管理员，或未分配任何数据域",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -1730,6 +1778,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.Body"
                         }
                     },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "403": {
                         "description": "权限不足",
                         "schema": {
@@ -1738,6 +1792,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "用户不存在",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -1887,6 +1947,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.Body"
                         }
                     },
+                    "500": {
+                        "description": "服务器内部错误",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "503": {
                         "description": "数据库不可用",
                         "schema": {
@@ -1959,6 +2025,12 @@ const docTemplate = `{
                     },
                     "429": {
                         "description": "账号临时锁定或操作过于频繁",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -2056,6 +2128,12 @@ const docTemplate = `{
                     },
                     "403": {
                         "description": "账号已被停用",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -2309,8 +2387,20 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.Body"
                         }
                     },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "403": {
                         "description": "权限不足",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -2362,6 +2452,12 @@ const docTemplate = `{
                     },
                     "401": {
                         "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -2424,6 +2520,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.Body"
                         }
                     },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "403": {
                         "description": "投稿不在可访问范围内",
                         "schema": {
@@ -2432,6 +2534,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "院史内容不存在",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -2503,6 +2611,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.Body"
                         }
                     },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "403": {
                         "description": "权限不足",
                         "schema": {
@@ -2517,6 +2631,12 @@ const docTemplate = `{
                     },
                     "409": {
                         "description": "投稿当前状态不允许此操作",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -2571,6 +2691,18 @@ const docTemplate = `{
                             ]
                         }
                     },
+                    "400": {
+                        "description": "投稿 ID 无效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "403": {
                         "description": "权限不足",
                         "schema": {
@@ -2585,6 +2717,12 @@ const docTemplate = `{
                     },
                     "409": {
                         "description": "投稿当前状态不允许此操作",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -2644,6 +2782,18 @@ const docTemplate = `{
                             ]
                         }
                     },
+                    "400": {
+                        "description": "投稿 ID 无效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "403": {
                         "description": "投稿不在可访问范围内",
                         "schema": {
@@ -2652,6 +2802,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "院史内容不存在",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -2726,6 +2882,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.Body"
                         }
                     },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "403": {
                         "description": "权限不足",
                         "schema": {
@@ -2752,6 +2914,12 @@ const docTemplate = `{
                     },
                     "415": {
                         "description": "附件类型不支持，仅支持 JPG、PNG、WebP、PDF",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -2832,6 +3000,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.Body"
                         }
                     },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "403": {
                         "description": "权限不足",
                         "schema": {
@@ -2846,6 +3020,12 @@ const docTemplate = `{
                     },
                     "409": {
                         "description": "投稿当前状态不允许此操作",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -2906,6 +3086,18 @@ const docTemplate = `{
                             ]
                         }
                     },
+                    "400": {
+                        "description": "附件 ID 无效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "403": {
                         "description": "权限不足",
                         "schema": {
@@ -2920,6 +3112,12 @@ const docTemplate = `{
                     },
                     "409": {
                         "description": "投稿当前状态不允许此操作",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -2983,6 +3181,18 @@ const docTemplate = `{
                             ]
                         }
                     },
+                    "400": {
+                        "description": "附件 ID 无效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "403": {
                         "description": "权限不足",
                         "schema": {
@@ -2991,6 +3201,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "院史内容不存在或附件不存在",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -3054,6 +3270,18 @@ const docTemplate = `{
                             ]
                         }
                     },
+                    "400": {
+                        "description": "附件 ID 无效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "403": {
                         "description": "权限不足",
                         "schema": {
@@ -3062,6 +3290,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "院史内容不存在或附件不存在",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -3118,6 +3352,18 @@ const docTemplate = `{
                             ]
                         }
                     },
+                    "400": {
+                        "description": "投稿 ID 无效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "403": {
                         "description": "权限不足",
                         "schema": {
@@ -3132,6 +3378,12 @@ const docTemplate = `{
                     },
                     "409": {
                         "description": "投稿当前状态不允许此操作",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -3182,8 +3434,20 @@ const docTemplate = `{
                             ]
                         }
                     },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "403": {
                         "description": "权限不足，或未分配任何数据域",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -3235,6 +3499,12 @@ const docTemplate = `{
                     },
                     "401": {
                         "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -3309,6 +3579,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.Body"
                         }
                     },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "403": {
                         "description": "权限不足，或尝试审核本人提交的申请",
                         "schema": {
@@ -3323,6 +3599,12 @@ const docTemplate = `{
                     },
                     "409": {
                         "description": "申请当前状态不允许此操作",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -3381,8 +3663,20 @@ const docTemplate = `{
                             ]
                         }
                     },
+                    "400": {
+                        "description": "查询参数不正确",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "401": {
                         "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -3444,6 +3738,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.Body"
                         }
                     },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "403": {
                         "description": "词条不在可访问范围内",
                         "schema": {
@@ -3452,6 +3752,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "院史内容不存在",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -3524,6 +3830,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.Body"
                         }
                     },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "403": {
                         "description": "权限不足",
                         "schema": {
@@ -3538,6 +3850,12 @@ const docTemplate = `{
                     },
                     "409": {
                         "description": "当前状态不允许此操作",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -3598,6 +3916,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.Body"
                         }
                     },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "403": {
                         "description": "权限不足",
                         "schema": {
@@ -3606,6 +3930,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "院史内容不存在",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -3680,6 +4010,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.Body"
                         }
                     },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "403": {
                         "description": "权限不足",
                         "schema": {
@@ -3694,6 +4030,12 @@ const docTemplate = `{
                     },
                     "409": {
                         "description": "已存在待审核的删除申请或当前状态不允许此操作",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -3744,8 +4086,20 @@ const docTemplate = `{
                             ]
                         }
                     },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "403": {
                         "description": "非审核人",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -3820,6 +4174,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.Body"
                         }
                     },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "403": {
                         "description": "非审核人，或投稿不在可审核数据域内",
                         "schema": {
@@ -3834,6 +4194,12 @@ const docTemplate = `{
                     },
                     "409": {
                         "description": "投稿当前状态不允许此操作",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -3893,6 +4259,18 @@ const docTemplate = `{
                             ]
                         }
                     },
+                    "400": {
+                        "description": "投稿 ID 无效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "403": {
                         "description": "投稿不在可访问范围内",
                         "schema": {
@@ -3901,6 +4279,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "院史内容不存在",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -3958,6 +4342,12 @@ const docTemplate = `{
                     },
                     "403": {
                         "description": "非超级管理员",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -4023,8 +4413,20 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.Body"
                         }
                     },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "403": {
                         "description": "非超级管理员",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -4086,6 +4488,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.Body"
                         }
                     },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "403": {
                         "description": "非超级管理员",
                         "schema": {
@@ -4094,6 +4502,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "对应管理员不存在",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -4154,6 +4568,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.Body"
                         }
                     },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "403": {
                         "description": "非超级管理员",
                         "schema": {
@@ -4162,6 +4582,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "对应管理员不存在",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -4236,6 +4662,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.Body"
                         }
                     },
+                    "401": {
+                        "description": "未登录或令牌失效",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
                     "403": {
                         "description": "非超级管理员",
                         "schema": {
@@ -4244,6 +4676,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "对应管理员不存在",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }
@@ -4296,6 +4734,12 @@ const docTemplate = `{
                     },
                     "403": {
                         "description": "非超级管理员",
+                        "schema": {
+                            "$ref": "#/definitions/response.Body"
+                        }
+                    },
+                    "500": {
+                        "description": "服务器内部错误",
                         "schema": {
                             "$ref": "#/definitions/response.Body"
                         }

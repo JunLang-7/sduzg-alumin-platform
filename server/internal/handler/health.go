@@ -2,9 +2,9 @@ package handler
 
 import (
 	"context"
-	"net/http"
 	"time"
 
+	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/common"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/config"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/dto"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/response"
@@ -67,7 +67,7 @@ func (h *HealthHandler) Ready(c *gin.Context) {
 	if h.db != nil {
 		sqlDB, err := h.db.DB()
 		if err != nil {
-			response.Fail(c, http.StatusServiceUnavailable, response.CodeServiceUnavailable, "database is unavailable")
+			respondErrorWith(c, common.ErrDatabaseUnavailable, healthErrors)
 			return
 		}
 
@@ -75,7 +75,7 @@ func (h *HealthHandler) Ready(c *gin.Context) {
 		defer cancel()
 
 		if err := sqlDB.PingContext(ctx); err != nil {
-			response.Fail(c, http.StatusServiceUnavailable, response.CodeServiceUnavailable, "database is unavailable")
+			respondErrorWith(c, common.ErrDatabaseUnavailable, healthErrors)
 			return
 		}
 
@@ -87,7 +87,7 @@ func (h *HealthHandler) Ready(c *gin.Context) {
 		defer cancel()
 
 		if err := h.redis.Ping(ctx).Err(); err != nil {
-			response.Fail(c, http.StatusServiceUnavailable, response.CodeServiceUnavailable, "redis is unavailable")
+			respondErrorWith(c, common.ErrCacheUnavailable, healthErrors)
 			return
 		}
 

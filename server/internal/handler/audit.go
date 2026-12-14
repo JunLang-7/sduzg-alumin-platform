@@ -1,11 +1,9 @@
 package handler
 
 import (
-	"errors"
 	"net/http"
 	"strconv"
 
-	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/common"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/dto"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/middleware"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/response"
@@ -38,7 +36,9 @@ func NewAuditHandler(audit *service.AuditService) *AuditHandler {
 //	@Param			target_id			query		integer	false	"目标校友档案 ID"
 //	@Success		200					{object}	response.Body{data=dto.AuditOperationPage}
 //	@Failure		400					{object}	response.Body	"筛选条件不正确，含日期格式错误"
+//	@Failure		401					{object}	response.Body	"未登录或令牌失效"
 //	@Failure		403					{object}	response.Body	"权限不足"
+//	@Failure		500					{object}	response.Body	"操作历史加载失败"
 //	@Failure		503					{object}	response.Body	"数据库不可用"
 //	@Security		BearerAuth
 //	@Router			/admin/audit/operations [get]
@@ -60,16 +60,7 @@ func (h *AuditHandler) List(c *gin.Context) {
 		return
 	}
 
-	switch {
-	case errors.Is(err, common.ErrInvalidRequest):
-		response.Fail(c, http.StatusBadRequest, response.CodeBadRequest, "操作历史筛选条件不正确")
-	case errors.Is(err, common.ErrDatabaseUnavailable):
-		response.Fail(c, http.StatusServiceUnavailable, response.CodeServiceUnavailable, "database is unavailable")
-	case errors.Is(err, common.ErrPermissionDenied):
-		response.Fail(c, http.StatusForbidden, response.CodeForbidden, "权限不足")
-	default:
-		response.Fail(c, http.StatusInternalServerError, response.CodeInternalError, "操作历史加载失败")
-	}
+	respondErrorWith(c, err, auditListErrors)
 }
 
 // Detail 查询单条操作详情，敏感字段只返回脱敏状态。
@@ -82,8 +73,10 @@ func (h *AuditHandler) List(c *gin.Context) {
 //	@Param			target_id	query	integer	false	"校友档案 ID，批量导入详情仅返回该档案的信息"
 //	@Success		200	{object}	response.Body{data=dto.AuditOperation}
 //	@Failure		400	{object}	response.Body	"操作记录 ID 无效"
+//	@Failure		401	{object}	response.Body	"未登录或令牌失效"
 //	@Failure		403	{object}	response.Body	"权限不足，或记录不在可访问数据域内"
 //	@Failure		404	{object}	response.Body	"操作记录不存在"
+//	@Failure		500	{object}	response.Body	"操作详情加载失败"
 //	@Failure		503	{object}	response.Body	"数据库不可用"
 //	@Security		BearerAuth
 //	@Router			/admin/audit/operations/{id} [get]
@@ -110,14 +103,5 @@ func (h *AuditHandler) Detail(c *gin.Context) {
 		return
 	}
 
-	switch {
-	case errors.Is(err, common.ErrAuditNotFound):
-		response.Fail(c, http.StatusNotFound, response.CodeNotFound, "操作记录不存在")
-	case errors.Is(err, common.ErrDatabaseUnavailable):
-		response.Fail(c, http.StatusServiceUnavailable, response.CodeServiceUnavailable, "database is unavailable")
-	case errors.Is(err, common.ErrPermissionDenied):
-		response.Fail(c, http.StatusForbidden, response.CodeForbidden, "权限不足")
-	default:
-		response.Fail(c, http.StatusInternalServerError, response.CodeInternalError, "操作详情加载失败")
-	}
+	respondErrorWith(c, err, auditDetailErrors)
 }

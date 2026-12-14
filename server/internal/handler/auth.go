@@ -1,11 +1,9 @@
 package handler
 
 import (
-	"errors"
 	"net/http"
 	"unicode"
 
-	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/common"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/dto"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/middleware"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/response"
@@ -34,6 +32,7 @@ func NewAuthHandler(auth *service.AuthService) *AuthHandler {
 //	@Failure		401		{object}	response.Body	"用户名或密码错误，或未找到匹配的校友信息"
 //	@Failure		403		{object}	response.Body	"账号已被停用或角色无效"
 //	@Failure		429		{object}	response.Body	"账号临时锁定或操作过于频繁"
+//	@Failure		500		{object}	response.Body	"服务器内部错误"
 //	@Failure		503		{object}	response.Body	"数据库不可用"
 //	@Router			/auth/login [post]
 func (h *AuthHandler) Login(c *gin.Context) {
@@ -48,31 +47,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		response.Success(c, result)
 		return
 	}
-
-	switch {
-	case errors.Is(err, common.ErrInvalidCredentials):
-		response.Fail(c, http.StatusUnauthorized, response.CodeUnauthorized, "用户名或密码错误")
-	case errors.Is(err, common.ErrAccountDisabled):
-		response.Fail(c, http.StatusForbidden, response.CodeForbidden, "account is disabled")
-	case errors.Is(err, common.ErrInvalidAccountRole):
-		response.Fail(c, http.StatusForbidden, response.CodeForbidden, "账号角色无效，请联系管理员")
-	case errors.Is(err, common.ErrAccountLocked):
-		response.Fail(c, http.StatusTooManyRequests, response.CodeTooManyRequests, "账号已临时锁定，请稍后再试")
-	case errors.Is(err, common.ErrCodeInvalid):
-		response.Fail(c, http.StatusBadRequest, response.CodeBadRequest, "验证码错误")
-	case errors.Is(err, common.ErrCodeExpired):
-		response.Fail(c, http.StatusBadRequest, response.CodeBadRequest, "验证码已过期")
-	case errors.Is(err, common.ErrCodeConsumed):
-		response.Fail(c, http.StatusBadRequest, response.CodeBadRequest, "验证码已被使用")
-	case errors.Is(err, common.ErrRateLimited):
-		response.Fail(c, http.StatusTooManyRequests, response.CodeTooManyRequests, "操作过于频繁，请稍后再试")
-	case errors.Is(err, common.ErrAlumniNotMatch):
-		response.Fail(c, http.StatusUnauthorized, response.CodeUnauthorized, "未找到匹配的校友信息")
-	case errors.Is(err, common.ErrDatabaseUnavailable):
-		response.Fail(c, http.StatusServiceUnavailable, response.CodeServiceUnavailable, "database is unavailable")
-	default:
-		response.Fail(c, http.StatusInternalServerError, response.CodeInternalError, "internal server error")
-	}
+	respondError(c, err)
 }
 
 // Logout 退出登录，使当前令牌失效。
@@ -101,9 +76,10 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 //	@Tags			认证与账号
 //	@Produce		json
 //	@Success		200	{object}	response.Body{data=dto.UserDTO}
-//	@Failure		401	{object}	response.Body	"未登录、令牌失效或用户不存在"
-//	@Failure		403	{object}	response.Body	"账号已被停用"
-//	@Failure		503	{object}	response.Body	"数据库不可用"
+//	@Failure		401		{object}	response.Body	"未登录、令牌失效或用户不存在"
+//	@Failure		403		{object}	response.Body	"账号已被停用"
+//	@Failure		500		{object}	response.Body	"服务器内部错误"
+//	@Failure		503		{object}	response.Body	"数据库不可用"
 //	@Security		BearerAuth
 //	@Router			/auth/me [get]
 func (h *AuthHandler) Me(c *gin.Context) {
@@ -117,16 +93,7 @@ func (h *AuthHandler) Me(c *gin.Context) {
 		response.Success(c, result)
 		return
 	}
-	switch {
-	case errors.Is(err, common.ErrAccountDisabled):
-		response.Fail(c, http.StatusForbidden, response.CodeForbidden, "account is disabled")
-	case errors.Is(err, common.ErrUserNotFound):
-		response.Fail(c, http.StatusUnauthorized, response.CodeUnauthorized, "unauthorized")
-	case errors.Is(err, common.ErrDatabaseUnavailable):
-		response.Fail(c, http.StatusServiceUnavailable, response.CodeServiceUnavailable, "database is unavailable")
-	default:
-		response.Fail(c, http.StatusInternalServerError, response.CodeInternalError, "internal server error")
-	}
+	respondError(c, err)
 }
 
 // ChangePassword 修改当前账号密码，成功后无 data。
@@ -140,6 +107,7 @@ func (h *AuthHandler) Me(c *gin.Context) {
 //	@Success		200		{object}	response.Body				"成功，无 data"
 //	@Failure		400		{object}	response.Body				"参数不正确、两次密码不一致或新密码强度不足"
 //	@Failure		401		{object}	response.Body				"未登录，或原密码错误"
+//	@Failure		500		{object}	response.Body				"服务器内部错误"
 //	@Failure		503		{object}	response.Body				"数据库不可用"
 //	@Security		BearerAuth
 //	@Router			/auth/change-password [post]
@@ -166,14 +134,7 @@ func (h *AuthHandler) ChangePassword(c *gin.Context) {
 	}
 
 	if err := h.auth.ChangePassword(c.Request.Context(), uid, req.OldPassword, req.NewPassword); err != nil {
-		switch {
-		case errors.Is(err, common.ErrInvalidCredentials):
-			response.Fail(c, http.StatusUnauthorized, response.CodeUnauthorized, "用户名或密码错误")
-		case errors.Is(err, common.ErrDatabaseUnavailable):
-			response.Fail(c, http.StatusServiceUnavailable, response.CodeServiceUnavailable, "database is unavailable")
-		default:
-			response.Fail(c, http.StatusInternalServerError, response.CodeInternalError, "internal server error")
-		}
+		respondError(c, err)
 		return
 	}
 
@@ -202,14 +163,7 @@ func (h *AuthHandler) SendVerifyCode(c *gin.Context) {
 
 	result, err := h.auth.SendVerifyCode(c.Request.Context(), req)
 	if err != nil {
-		switch {
-		case errors.Is(err, common.ErrInvalidRequest):
-			response.Fail(c, http.StatusBadRequest, response.CodeBadRequest, "目标格式不正确")
-		case errors.Is(err, common.ErrCacheUnavailable):
-			response.Fail(c, http.StatusServiceUnavailable, response.CodeServiceUnavailable, "服务不可用")
-		default:
-			response.Fail(c, http.StatusBadRequest, response.CodeBadRequest, err.Error())
-		}
+		respondErrorWith(c, err, verifyCodeErrors)
 		return
 	}
 
@@ -245,7 +199,7 @@ func (h *AuthHandler) SetupPassword(c *gin.Context) {
 
 	result, err := h.auth.SetupPassword(c.Request.Context(), req)
 	if err != nil {
-		response.Fail(c, http.StatusBadRequest, response.CodeBadRequest, err.Error())
+		respondErrorWith(c, err, setupPasswordErrors)
 		return
 	}
 
@@ -262,8 +216,10 @@ func (h *AuthHandler) SetupPassword(c *gin.Context) {
 //	@Param			request	body		dto.UpdateContactRequest	true	"联系方式与验证码"
 //	@Success		200		{object}	response.Body				"成功，无 data"
 //	@Failure		400		{object}	response.Body				"参数错误、验证码错误，或手机号/邮箱已被占用"
+//	@Failure		401		{object}	response.Body				"未登录或令牌失效"
 //	@Failure		403		{object}	response.Body				"权限不足"
 //	@Failure		404		{object}	response.Body				"用户不存在"
+//	@Failure		500		{object}	response.Body				"服务器内部错误"
 //	@Failure		503		{object}	response.Body				"数据库不可用"
 //	@Security		BearerAuth
 //	@Router			/alumni/me/contact [put]
@@ -281,22 +237,7 @@ func (h *AuthHandler) UpdateContact(c *gin.Context) {
 	}
 
 	if err := h.auth.UpdateContact(c.Request.Context(), uid, req); err != nil {
-		switch {
-		case errors.Is(err, common.ErrPermissionDenied):
-			response.Fail(c, http.StatusForbidden, response.CodeForbidden, "权限不足")
-		case errors.Is(err, common.ErrUserNotFound):
-			response.Fail(c, http.StatusNotFound, response.CodeNotFound, "用户不存在")
-		case errors.Is(err, common.ErrAccountAlreadyExists):
-			response.Fail(c, http.StatusBadRequest, response.CodeBadRequest, "手机号或邮箱已被占用")
-		case errors.Is(err, common.ErrInvalidRequest):
-			response.Fail(c, http.StatusBadRequest, response.CodeBadRequest, "请求参数错误")
-		case errors.Is(err, common.ErrCodeInvalid):
-			response.Fail(c, http.StatusBadRequest, response.CodeBadRequest, "验证码错误")
-		case errors.Is(err, common.ErrDatabaseUnavailable):
-			response.Fail(c, http.StatusServiceUnavailable, response.CodeServiceUnavailable, "database is unavailable")
-		default:
-			response.Fail(c, http.StatusInternalServerError, response.CodeInternalError, "internal server error")
-		}
+		respondErrorWith(c, err, updateContactErrors)
 		return
 	}
 

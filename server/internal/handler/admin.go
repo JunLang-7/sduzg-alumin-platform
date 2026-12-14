@@ -1,11 +1,9 @@
 package handler
 
 import (
-	"errors"
 	"net/http"
 	"strconv"
 
-	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/common"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/dto"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/middleware"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/response"
@@ -32,6 +30,7 @@ func NewAdminHandler(admin *service.AdminService) *AdminHandler {
 //	@Success		200			{object}	dto.AdminListItemPage
 //	@Failure		401			{object}	response.Body	"未登录或令牌失效"
 //	@Failure		403			{object}	response.Body	"非超级管理员"
+//	@Failure		500			{object}	response.Body	"服务器内部错误"
 //	@Failure		503			{object}	response.Body	"数据库不可用"
 //	@Security		BearerAuth
 //	@Router			/super-admin/admins [get]
@@ -48,12 +47,7 @@ func (h *AdminHandler) List(c *gin.Context) {
 		return
 	}
 
-	switch {
-	case errors.Is(err, common.ErrDatabaseUnavailable):
-		response.Fail(c, http.StatusServiceUnavailable, response.CodeServiceUnavailable, "database is unavailable")
-	default:
-		response.Fail(c, http.StatusInternalServerError, response.CodeInternalError, "internal server error")
-	}
+	respondError(c, err)
 }
 
 // Create 新增管理员账号并分配数据域与功能权限（仅超级管理员），成功返回 HTTP 201。
@@ -66,7 +60,9 @@ func (h *AdminHandler) List(c *gin.Context) {
 //	@Param			request	body		dto.AdminCreateRequest	true	"账号、初始密码、数据域与功能权限"
 //	@Success		201		{object}	response.Body{data=dto.AdminDetail}
 //	@Failure		400		{object}	response.Body	"账号或手机号格式不正确、数据域无效、账号已存在"
+//	@Failure		401		{object}	response.Body	"未登录或令牌失效"
 //	@Failure		403		{object}	response.Body	"非超级管理员"
+//	@Failure		500		{object}	response.Body	"服务器内部错误"
 //	@Failure		503		{object}	response.Body	"数据库不可用"
 //	@Security		BearerAuth
 //	@Router			/super-admin/admins [post]
@@ -89,24 +85,7 @@ func (h *AdminHandler) Create(c *gin.Context) {
 		return
 	}
 
-	switch {
-	case errors.Is(err, common.ErrPermissionDenied):
-		response.Fail(c, http.StatusForbidden, response.CodeForbidden, "权限不足")
-	case errors.Is(err, common.ErrInvalidAccountFormat):
-		response.Fail(c, http.StatusBadRequest, response.CodeBadRequest, "账号须为 4-32 位，以字母开头，仅可包含字母、数字、下划线和连字符")
-	case errors.Is(err, common.ErrInvalidMobileFormat):
-		response.Fail(c, http.StatusBadRequest, response.CodeBadRequest, "手机号格式不正确")
-	case errors.Is(err, common.ErrInvalidRequest):
-		response.Fail(c, http.StatusBadRequest, response.CodeBadRequest, "invalid request")
-	case errors.Is(err, common.ErrInvalidDataDomain):
-		response.Fail(c, http.StatusBadRequest, response.CodeBadRequest, "数据域无效")
-	case errors.Is(err, common.ErrAccountAlreadyExists):
-		response.Fail(c, http.StatusBadRequest, response.CodeBadRequest, "账号已存在")
-	case errors.Is(err, common.ErrDatabaseUnavailable):
-		response.Fail(c, http.StatusServiceUnavailable, response.CodeServiceUnavailable, "database is unavailable")
-	default:
-		response.Fail(c, http.StatusInternalServerError, response.CodeInternalError, "internal server error")
-	}
+	respondError(c, err)
 }
 
 // Detail 查看指定管理员的数据域与功能权限（仅超级管理员）。
@@ -117,8 +96,10 @@ func (h *AdminHandler) Create(c *gin.Context) {
 //	@Param		id	path		integer	true	"管理员账号 ID"
 //	@Success	200	{object}	response.Body{data=dto.AdminDetail}
 //	@Failure	400	{object}	response.Body	"管理员 ID 无效"
+//	@Failure	401	{object}	response.Body	"未登录或令牌失效"
 //	@Failure	403	{object}	response.Body	"非超级管理员"
 //	@Failure	404	{object}	response.Body	"对应管理员不存在"
+//	@Failure	500	{object}	response.Body	"服务器内部错误"
 //	@Failure	503	{object}	response.Body	"数据库不可用"
 //	@Security	BearerAuth
 //	@Router		/super-admin/admins/{id} [get]
@@ -139,7 +120,7 @@ func (h *AdminHandler) Detail(c *gin.Context) {
 		response.Success(c, result)
 		return
 	}
-	h.writeAccessError(c, err)
+	respondErrorWith(c, err, adminAccessErrors)
 }
 
 // ReplaceAccess 整体替换管理员的数据域与功能权限（仅超级管理员）。
@@ -153,8 +134,10 @@ func (h *AdminHandler) Detail(c *gin.Context) {
 //	@Param			request	body		dto.AdminAccessUpdateRequest	true	"新的数据域与功能权限"
 //	@Success		200		{object}	response.Body{data=dto.AdminDetail}
 //	@Failure		400		{object}	response.Body	"参数不正确、数据域无效，或尝试修改超级管理员授权"
+//	@Failure		401		{object}	response.Body	"未登录或令牌失效"
 //	@Failure		403		{object}	response.Body	"非超级管理员"
 //	@Failure		404		{object}	response.Body	"对应管理员不存在"
+//	@Failure		500		{object}	response.Body	"服务器内部错误"
 //	@Failure		503		{object}	response.Body	"数据库不可用"
 //	@Security		BearerAuth
 //	@Router			/super-admin/admins/{id}/access [put]
@@ -180,7 +163,7 @@ func (h *AdminHandler) ReplaceAccess(c *gin.Context) {
 		response.Success(c, result)
 		return
 	}
-	h.writeAccessError(c, err)
+	respondErrorWith(c, err, adminAccessErrors)
 }
 
 // ListDataDomains 列出全部有效数据域（仅超级管理员）。
@@ -191,6 +174,7 @@ func (h *AdminHandler) ReplaceAccess(c *gin.Context) {
 //	@Produce		json
 //	@Success		200	{object}	response.Body{data=[]dto.AdminDataDomain}
 //	@Failure		403	{object}	response.Body	"非超级管理员"
+//	@Failure		500	{object}	response.Body	"服务器内部错误"
 //	@Failure		503	{object}	response.Body	"数据库不可用"
 //	@Security		BearerAuth
 //	@Router			/super-admin/data-domains [get]
@@ -200,7 +184,7 @@ func (h *AdminHandler) ListDataDomains(c *gin.Context) {
 		response.Success(c, result)
 		return
 	}
-	h.writeAccessError(c, err)
+	respondErrorWith(c, err, adminAccessErrors)
 }
 
 // Delete 删除管理员账号（仅超级管理员）。
@@ -212,8 +196,10 @@ func (h *AdminHandler) ListDataDomains(c *gin.Context) {
 //	@Param			id	path		integer	true	"管理员账号 ID"
 //	@Success		200	{object}	response.Body{data=dto.DeletedResult}
 //	@Failure		400	{object}	response.Body	"管理员 ID 无效、尝试删除自己或尝试删除超级管理员"
+//	@Failure		401	{object}	response.Body	"未登录或令牌失效"
 //	@Failure		403	{object}	response.Body	"非超级管理员"
 //	@Failure		404	{object}	response.Body	"对应管理员不存在"
+//	@Failure		500	{object}	response.Body	"服务器内部错误"
 //	@Failure		503	{object}	response.Body	"数据库不可用"
 //	@Security		BearerAuth
 //	@Router			/super-admin/admins/{id} [delete]
@@ -236,28 +222,5 @@ func (h *AdminHandler) Delete(c *gin.Context) {
 		return
 	}
 
-	h.writeAccessError(c, err)
-}
-
-func (h *AdminHandler) writeAccessError(c *gin.Context, err error) {
-	switch {
-	case errors.Is(err, common.ErrPermissionDenied):
-		response.Fail(c, http.StatusForbidden, response.CodeForbidden, "权限不足")
-	case errors.Is(err, common.ErrInvalidDataDomain):
-		response.Fail(c, http.StatusBadRequest, response.CodeBadRequest, "数据域无效")
-	case errors.Is(err, common.ErrInvalidRequest):
-		response.Fail(c, http.StatusBadRequest, response.CodeBadRequest, "invalid request")
-	case errors.Is(err, common.ErrCannotModifySuper):
-		response.Fail(c, http.StatusBadRequest, response.CodeBadRequest, "不能修改超级管理员授权")
-	case errors.Is(err, common.ErrCannotDeleteSelf):
-		response.Fail(c, http.StatusBadRequest, response.CodeBadRequest, "不能删除自己")
-	case errors.Is(err, common.ErrCannotDeleteSuper):
-		response.Fail(c, http.StatusBadRequest, response.CodeBadRequest, "不能删除超级管理员账号")
-	case errors.Is(err, common.ErrUserNotFound):
-		response.Fail(c, http.StatusNotFound, response.CodeNotFound, "对应管理员不存在")
-	case errors.Is(err, common.ErrDatabaseUnavailable):
-		response.Fail(c, http.StatusServiceUnavailable, response.CodeServiceUnavailable, "database is unavailable")
-	default:
-		response.Fail(c, http.StatusInternalServerError, response.CodeInternalError, "internal server error")
-	}
+	respondErrorWith(c, err, adminAccessErrors)
 }
