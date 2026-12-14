@@ -1,10 +1,8 @@
 package handler
 
 import (
-	"errors"
 	"net/http"
 
-	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/common"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/dto"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/middleware"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/response"
@@ -27,7 +25,9 @@ func NewDashboardHandler(dashboard *service.DashboardService) *DashboardHandler 
 //	@Tags			数据大屏
 //	@Produce		json
 //	@Success		200	{object}	response.Body{data=dto.DashboardOverview}
+//	@Failure		401	{object}	response.Body	"未登录或令牌失效"
 //	@Failure		403	{object}	response.Body	"非管理员，或未分配任何数据域"
+//	@Failure		500	{object}	response.Body	"服务器内部错误"
 //	@Failure		503	{object}	response.Body	"数据库不可用"
 //	@Security		BearerAuth
 //	@Router			/admin/dashboard/overview [get]
@@ -44,14 +44,7 @@ func (h *DashboardHandler) Overview(c *gin.Context) {
 		return
 	}
 
-	switch {
-	case errors.Is(err, common.ErrPermissionDenied):
-		response.Fail(c, http.StatusForbidden, response.CodeForbidden, "权限不足")
-	case errors.Is(err, common.ErrDatabaseUnavailable):
-		response.Fail(c, http.StatusServiceUnavailable, response.CodeServiceUnavailable, "database is unavailable")
-	default:
-		response.Fail(c, http.StatusInternalServerError, response.CodeInternalError, "internal server error")
-	}
+	respondError(c, err)
 }
 
 // Distribution 按指定维度返回校友分布统计。
@@ -63,7 +56,9 @@ func (h *DashboardHandler) Overview(c *gin.Context) {
 //	@Param			dimension	query		string	true	"统计维度"	Enums(grade,class_name,cohort,gender,major,training_mode,industry)
 //	@Success		200			{object}	response.Body{data=[]dto.DashboardDistributionItem}
 //	@Failure		400			{object}	response.Body	"维度不受支持"
+//	@Failure		401			{object}	response.Body	"未登录或令牌失效"
 //	@Failure		403			{object}	response.Body	"非管理员，或未分配任何数据域"
+//	@Failure		500			{object}	response.Body	"服务器内部错误"
 //	@Failure		503			{object}	response.Body	"数据库不可用"
 //	@Security		BearerAuth
 //	@Router			/admin/dashboard/distribution [get]
@@ -86,14 +81,5 @@ func (h *DashboardHandler) Distribution(c *gin.Context) {
 		return
 	}
 
-	switch {
-	case errors.Is(err, common.ErrPermissionDenied):
-		response.Fail(c, http.StatusForbidden, response.CodeForbidden, "权限不足")
-	case errors.Is(err, common.ErrInvalidRequest):
-		response.Fail(c, http.StatusBadRequest, response.CodeBadRequest, "invalid dimension")
-	case errors.Is(err, common.ErrDatabaseUnavailable):
-		response.Fail(c, http.StatusServiceUnavailable, response.CodeServiceUnavailable, "database is unavailable")
-	default:
-		response.Fail(c, http.StatusInternalServerError, response.CodeInternalError, "internal server error")
-	}
+	respondErrorWith(c, err, dashboardDistributionErrors)
 }

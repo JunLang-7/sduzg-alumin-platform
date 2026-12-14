@@ -20,9 +20,11 @@ import (
 //	@Param			request	body		dto.HistoryDeletionRequest	true	"删除原因，最多 2000 字"
 //	@Success		201		{object}	response.Body{data=model.HistoryEntryDeletionRequest}
 //	@Failure		400		{object}	response.Body	"词条 ID 无效，或未填写删除原因"
+//	@Failure		401		{object}	response.Body	"未登录或令牌失效"
 //	@Failure		403		{object}	response.Body	"权限不足"
 //	@Failure		404		{object}	response.Body	"院史内容不存在"
 //	@Failure		409		{object}	response.Body	"已存在待审核的删除申请或当前状态不允许此操作"
+//	@Failure		500		{object}	response.Body	"服务器内部错误"
 //	@Failure		503		{object}	response.Body	"数据库不可用"
 //	@Security		BearerAuth
 //	@Router			/history/entries/{id}/deletion-requests [post]
@@ -43,7 +45,7 @@ func (h *HistoryHandler) RequestEntryDeletion(c *gin.Context) {
 	}
 	result, err := h.history.RequestEntryDeletion(c.Request.Context(), *access, id, req)
 	if err != nil {
-		h.writeError(c, err)
+		respondErrorWith(c, err, historyErrors)
 		return
 	}
 	response.JSON(c, http.StatusCreated, response.CodeSuccess, "success", result)
@@ -56,6 +58,7 @@ func (h *HistoryHandler) RequestEntryDeletion(c *gin.Context) {
 //	@Produce	json
 //	@Success	200	{object}	response.Body{data=[]model.HistoryEntryDeletionRequest}
 //	@Failure	401	{object}	response.Body	"未登录或令牌失效"
+//	@Failure	500	{object}	response.Body	"服务器内部错误"
 //	@Failure	503	{object}	response.Body	"数据库不可用"
 //	@Security	BearerAuth
 //	@Router		/history/deletion-requests/me [get]
@@ -68,7 +71,9 @@ func (h *HistoryHandler) ListMyDeletionRequests(c *gin.Context) { h.listDeletion
 //	@Tags			院史共编
 //	@Produce		json
 //	@Success		200	{object}	response.Body{data=[]model.HistoryEntryDeletionRequest}
+//	@Failure		401	{object}	response.Body	"未登录或令牌失效"
 //	@Failure		403	{object}	response.Body	"权限不足，或未分配任何数据域"
+//	@Failure		500	{object}	response.Body	"服务器内部错误"
 //	@Failure		503	{object}	response.Body	"数据库不可用"
 //	@Security		BearerAuth
 //	@Router			/history/deletion-requests [get]
@@ -83,7 +88,7 @@ func (h *HistoryHandler) listDeletionRequests(c *gin.Context, mine bool) {
 	}
 	items, err := h.history.ListDeletionRequests(c.Request.Context(), *access, mine)
 	if err != nil {
-		h.writeError(c, err)
+		respondErrorWith(c, err, historyErrors)
 		return
 	}
 	response.Success(c, items)
@@ -100,9 +105,11 @@ func (h *HistoryHandler) listDeletionRequests(c *gin.Context, mine bool) {
 //	@Param			request	body		dto.HistoryDeletionReviewRequest	true	"审核动作与意见"
 //	@Success		200		{object}	response.Body{data=model.HistoryEntryDeletionRequest}
 //	@Failure		400		{object}	response.Body	"参数不正确，action 不是 approve/reject"
+//	@Failure		401		{object}	response.Body	"未登录或令牌失效"
 //	@Failure		403		{object}	response.Body	"权限不足，或尝试审核本人提交的申请"
 //	@Failure		404		{object}	response.Body	"院史内容不存在"
 //	@Failure		409		{object}	response.Body	"申请当前状态不允许此操作"
+//	@Failure		500		{object}	response.Body	"服务器内部错误"
 //	@Failure		503		{object}	response.Body	"数据库不可用"
 //	@Security		BearerAuth
 //	@Router			/history/deletion-requests/{id}/review [post]
@@ -123,7 +130,7 @@ func (h *HistoryHandler) ReviewEntryDeletion(c *gin.Context) {
 	}
 	item, err := h.history.ReviewEntryDeletion(c.Request.Context(), *access, id, req)
 	if err != nil {
-		h.writeError(c, err)
+		respondErrorWith(c, err, historyErrors)
 		return
 	}
 	response.Success(c, item)

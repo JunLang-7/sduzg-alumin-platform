@@ -1,11 +1,9 @@
 package handler
 
 import (
-	"errors"
 	"net/http"
 	"strconv"
 
-	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/common"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/dto"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/middleware"
 	"github.com/JunLang-7/sduzg-alumin-platform/server/internal/response"
@@ -27,7 +25,9 @@ func NewHistoryHandler(history *service.HistoryService) *HistoryHandler {
 //	@Produce		json
 //	@Param			keyword	query		string	false	"按标题模糊搜索"
 //	@Success		200		{object}	response.Body{data=[]dto.HistoryEntryItem}
+//	@Failure		400		{object}	response.Body	"查询参数不正确"
 //	@Failure		401		{object}	response.Body	"未登录或令牌失效"
+//	@Failure		500		{object}	response.Body	"服务器内部错误"
 //	@Failure		503		{object}	response.Body	"数据库不可用"
 //	@Security		BearerAuth
 //	@Router			/history/entries [get]
@@ -44,7 +44,7 @@ func (h *HistoryHandler) ListEntries(c *gin.Context) {
 	}
 	result, err := h.history.ListEntries(c.Request.Context(), *access, req.Keyword)
 	if err != nil {
-		h.writeError(c, err)
+		respondErrorWith(c, err, historyErrors)
 		return
 	}
 	response.Success(c, result)
@@ -58,8 +58,10 @@ func (h *HistoryHandler) ListEntries(c *gin.Context) {
 //	@Param		id	path		integer	true	"院史词条 ID"
 //	@Success	200	{object}	response.Body{data=dto.HistoryEntryItem}
 //	@Failure	400	{object}	response.Body	"词条 ID 无效"
+//	@Failure	401	{object}	response.Body	"未登录或令牌失效"
 //	@Failure	403	{object}	response.Body	"词条不在可访问范围内"
 //	@Failure	404	{object}	response.Body	"院史内容不存在"
+//	@Failure	500	{object}	response.Body	"服务器内部错误"
 //	@Failure	503	{object}	response.Body	"数据库不可用"
 //	@Security	BearerAuth
 //	@Router		/history/entries/{id} [get]
@@ -75,7 +77,7 @@ func (h *HistoryHandler) GetEntry(c *gin.Context) {
 	}
 	result, err := h.history.GetEntry(c.Request.Context(), *access, id)
 	if err != nil {
-		h.writeError(c, err)
+		respondErrorWith(c, err, historyErrors)
 		return
 	}
 	response.Success(c, result)
@@ -92,9 +94,11 @@ func (h *HistoryHandler) GetEntry(c *gin.Context) {
 //	@Param			request	body		dto.HistoryEntryUpdateRequest	true	"词条内容；title、content、source_note 必填"
 //	@Success		200		{object}	response.Body{data=dto.HistoryEntryItem}
 //	@Failure		400		{object}	response.Body	"参数不正确"
+//	@Failure		401		{object}	response.Body	"未登录或令牌失效"
 //	@Failure		403		{object}	response.Body	"权限不足"
 //	@Failure		404		{object}	response.Body	"院史内容不存在"
 //	@Failure		409		{object}	response.Body	"当前状态不允许此操作"
+//	@Failure		500		{object}	response.Body	"服务器内部错误"
 //	@Failure		503		{object}	response.Body	"数据库不可用"
 //	@Security		BearerAuth
 //	@Router			/history/entries/{id} [put]
@@ -115,7 +119,7 @@ func (h *HistoryHandler) UpdateEntry(c *gin.Context) {
 	}
 	result, err := h.history.UpdateEntry(c.Request.Context(), *access, id, req)
 	if err != nil {
-		h.writeError(c, err)
+		respondErrorWith(c, err, historyErrors)
 		return
 	}
 	response.Success(c, result)
@@ -130,8 +134,10 @@ func (h *HistoryHandler) UpdateEntry(c *gin.Context) {
 //	@Param			id	path		integer	true	"院史词条 ID"
 //	@Success		200	{object}	response.Body{data=dto.DeletedResult}
 //	@Failure		400	{object}	response.Body	"词条 ID 无效"
+//	@Failure		401	{object}	response.Body	"未登录或令牌失效"
 //	@Failure		403	{object}	response.Body	"权限不足"
 //	@Failure		404	{object}	response.Body	"院史内容不存在"
+//	@Failure		500	{object}	response.Body	"服务器内部错误"
 //	@Failure		503	{object}	response.Body	"数据库不可用"
 //	@Security		BearerAuth
 //	@Router			/history/entries/{id} [delete]
@@ -146,7 +152,7 @@ func (h *HistoryHandler) DeleteEntry(c *gin.Context) {
 		return
 	}
 	if err := h.history.DeleteEntry(c.Request.Context(), *access, id); err != nil {
-		h.writeError(c, err)
+		respondErrorWith(c, err, historyErrors)
 		return
 	}
 	response.Success(c, dto.DeletedResult{Deleted: true})
@@ -162,7 +168,9 @@ func (h *HistoryHandler) DeleteEntry(c *gin.Context) {
 //	@Param			request	body		dto.HistoryContributionRequest	true	"投稿内容；title、content、source_note 必填"
 //	@Success		201		{object}	response.Body{data=dto.HistoryContributionItem}
 //	@Failure		400		{object}	response.Body	"参数不正确"
+//	@Failure		401		{object}	response.Body	"未登录或令牌失效"
 //	@Failure		403		{object}	response.Body	"权限不足"
+//	@Failure		500		{object}	response.Body	"服务器内部错误"
 //	@Failure		503		{object}	response.Body	"数据库不可用"
 //	@Security		BearerAuth
 //	@Router			/history/contributions [post]
@@ -179,7 +187,7 @@ func (h *HistoryHandler) CreateDraft(c *gin.Context) {
 	}
 	result, err := h.history.CreateDraft(c.Request.Context(), *access, req)
 	if err != nil {
-		h.writeError(c, err)
+		respondErrorWith(c, err, historyErrors)
 		return
 	}
 	response.JSON(c, http.StatusCreated, response.CodeSuccess, "success", result)
@@ -194,8 +202,10 @@ func (h *HistoryHandler) CreateDraft(c *gin.Context) {
 //	@Param			id	path		integer	true	"投稿 ID"
 //	@Success		200	{object}	response.Body{data=dto.HistoryContributionItem}
 //	@Failure		400	{object}	response.Body	"投稿 ID 无效"
+//	@Failure		401	{object}	response.Body	"未登录或令牌失效"
 //	@Failure		403	{object}	response.Body	"投稿不在可访问范围内"
 //	@Failure		404	{object}	response.Body	"院史内容不存在"
+//	@Failure		500	{object}	response.Body	"服务器内部错误"
 //	@Failure		503	{object}	response.Body	"数据库不可用"
 //	@Security		BearerAuth
 //	@Router			/history/contributions/{id} [get]
@@ -211,7 +221,7 @@ func (h *HistoryHandler) GetContribution(c *gin.Context) {
 	}
 	result, err := h.history.GetContribution(c.Request.Context(), *access, id)
 	if err != nil {
-		h.writeError(c, err)
+		respondErrorWith(c, err, historyErrors)
 		return
 	}
 	response.Success(c, result)
@@ -227,9 +237,11 @@ func (h *HistoryHandler) GetContribution(c *gin.Context) {
 //	@Param		request	body		dto.HistoryContributionRequest	true	"投稿内容；title、content、source_note 必填"
 //	@Success	200		{object}	response.Body{data=dto.HistoryContributionItem}
 //	@Failure	400		{object}	response.Body	"参数不正确"
+//	@Failure	401		{object}	response.Body	"未登录或令牌失效"
 //	@Failure	403		{object}	response.Body	"权限不足"
 //	@Failure	404		{object}	response.Body	"院史内容不存在"
 //	@Failure	409		{object}	response.Body	"投稿当前状态不允许此操作"
+//	@Failure	500		{object}	response.Body	"服务器内部错误"
 //	@Failure	503		{object}	response.Body	"数据库不可用"
 //	@Security	BearerAuth
 //	@Router		/history/contributions/{id} [put]
@@ -250,7 +262,7 @@ func (h *HistoryHandler) UpdateContribution(c *gin.Context) {
 	}
 	result, err := h.history.UpdateContribution(c.Request.Context(), *access, id, req)
 	if err != nil {
-		h.writeError(c, err)
+		respondErrorWith(c, err, historyErrors)
 		return
 	}
 	response.Success(c, result)
@@ -264,9 +276,12 @@ func (h *HistoryHandler) UpdateContribution(c *gin.Context) {
 //	@Produce		json
 //	@Param			id	path		integer	true	"投稿 ID"
 //	@Success		200	{object}	response.Body{data=dto.DeletedResult}
+//	@Failure		400	{object}	response.Body	"投稿 ID 无效"
+//	@Failure		401	{object}	response.Body	"未登录或令牌失效"
 //	@Failure		403	{object}	response.Body	"权限不足"
 //	@Failure		404	{object}	response.Body	"院史内容不存在"
 //	@Failure		409	{object}	response.Body	"投稿当前状态不允许此操作"
+//	@Failure		500	{object}	response.Body	"服务器内部错误"
 //	@Failure		503	{object}	response.Body	"数据库不可用"
 //	@Security		BearerAuth
 //	@Router			/history/contributions/{id} [delete]
@@ -281,7 +296,7 @@ func (h *HistoryHandler) DeleteDraft(c *gin.Context) {
 		return
 	}
 	if err := h.history.DeleteDraft(c.Request.Context(), *access, id); err != nil {
-		h.writeError(c, err)
+		respondErrorWith(c, err, historyErrors)
 		return
 	}
 	response.Success(c, dto.DeletedResult{Deleted: true})
@@ -295,9 +310,12 @@ func (h *HistoryHandler) DeleteDraft(c *gin.Context) {
 //	@Produce		json
 //	@Param			id	path		integer	true	"投稿 ID"
 //	@Success		200	{object}	response.Body{data=dto.HistoryContributionItem}
+//	@Failure		400	{object}	response.Body	"投稿 ID 无效"
+//	@Failure		401	{object}	response.Body	"未登录或令牌失效"
 //	@Failure		403	{object}	response.Body	"权限不足"
 //	@Failure		404	{object}	response.Body	"院史内容不存在"
 //	@Failure		409	{object}	response.Body	"投稿当前状态不允许此操作"
+//	@Failure		500	{object}	response.Body	"服务器内部错误"
 //	@Failure		503	{object}	response.Body	"数据库不可用"
 //	@Security		BearerAuth
 //	@Router			/history/contributions/{id}/submit [post]
@@ -313,7 +331,7 @@ func (h *HistoryHandler) Submit(c *gin.Context) {
 	}
 	result, err := h.history.Submit(c.Request.Context(), *access, id)
 	if err != nil {
-		h.writeError(c, err)
+		respondErrorWith(c, err, historyErrors)
 		return
 	}
 	response.Success(c, result)
@@ -326,6 +344,7 @@ func (h *HistoryHandler) Submit(c *gin.Context) {
 //	@Produce	json
 //	@Success	200	{object}	response.Body{data=[]dto.HistoryContributionItem}
 //	@Failure	401	{object}	response.Body	"未登录或令牌失效"
+//	@Failure	500	{object}	response.Body	"服务器内部错误"
 //	@Failure	503	{object}	response.Body	"数据库不可用"
 //	@Security	BearerAuth
 //	@Router		/history/contributions/me [get]
@@ -337,7 +356,7 @@ func (h *HistoryHandler) ListMine(c *gin.Context) {
 	}
 	result, err := h.history.ListMine(c.Request.Context(), *access)
 	if err != nil {
-		h.writeError(c, err)
+		respondErrorWith(c, err, historyErrors)
 		return
 	}
 	response.Success(c, result)
@@ -350,7 +369,9 @@ func (h *HistoryHandler) ListMine(c *gin.Context) {
 //	@Tags			院史共编
 //	@Produce		json
 //	@Success		200	{object}	response.Body{data=[]dto.HistoryContributionItem}
+//	@Failure		401	{object}	response.Body	"未登录或令牌失效"
 //	@Failure		403	{object}	response.Body	"非审核人"
+//	@Failure		500	{object}	response.Body	"服务器内部错误"
 //	@Failure		503	{object}	response.Body	"数据库不可用"
 //	@Security		BearerAuth
 //	@Router			/history/reviews [get]
@@ -362,7 +383,7 @@ func (h *HistoryHandler) ListPending(c *gin.Context) {
 	}
 	result, err := h.history.ListPending(c.Request.Context(), *access)
 	if err != nil {
-		h.writeError(c, err)
+		respondErrorWith(c, err, historyErrors)
 		return
 	}
 	response.Success(c, result)
@@ -379,9 +400,11 @@ func (h *HistoryHandler) ListPending(c *gin.Context) {
 //	@Param			request	body		dto.HistoryReviewRequest	true	"审核动作与意见"
 //	@Success		200		{object}	response.Body{data=dto.HistoryContributionItem}
 //	@Failure		400		{object}	response.Body	"参数不正确，action 不是 approve/return/reject"
+//	@Failure		401		{object}	response.Body	"未登录或令牌失效"
 //	@Failure		403		{object}	response.Body	"非审核人，或投稿不在可审核数据域内"
 //	@Failure		404		{object}	response.Body	"院史内容不存在"
 //	@Failure		409		{object}	response.Body	"投稿当前状态不允许此操作"
+//	@Failure		500		{object}	response.Body	"服务器内部错误"
 //	@Failure		503		{object}	response.Body	"数据库不可用"
 //	@Security		BearerAuth
 //	@Router			/history/reviews/{id} [post]
@@ -402,7 +425,7 @@ func (h *HistoryHandler) Review(c *gin.Context) {
 	}
 	result, err := h.history.Review(c.Request.Context(), *access, id, req)
 	if err != nil {
-		h.writeError(c, err)
+		respondErrorWith(c, err, historyErrors)
 		return
 	}
 	response.Success(c, result)
@@ -416,8 +439,11 @@ func (h *HistoryHandler) Review(c *gin.Context) {
 //	@Produce		json
 //	@Param			id	path		integer	true	"投稿 ID"
 //	@Success		200	{object}	response.Body{data=[]dto.HistoryAttachmentItem}
+//	@Failure		400	{object}	response.Body	"投稿 ID 无效"
+//	@Failure		401	{object}	response.Body	"未登录或令牌失效"
 //	@Failure		403	{object}	response.Body	"投稿不在可访问范围内"
 //	@Failure		404	{object}	response.Body	"院史内容不存在"
+//	@Failure		500	{object}	response.Body	"服务器内部错误"
 //	@Failure		503	{object}	response.Body	"数据库不可用"
 //	@Security		BearerAuth
 //	@Router			/history/contributions/{id}/attachments [get]
@@ -434,7 +460,7 @@ func (h *HistoryHandler) ListAttachments(c *gin.Context) {
 	}
 	result, err := h.history.ListAttachments(c.Request.Context(), *access, id)
 	if err != nil {
-		h.writeError(c, err)
+		respondErrorWith(c, err, historyErrors)
 		return
 	}
 	response.Success(c, result)
@@ -451,11 +477,13 @@ func (h *HistoryHandler) ListAttachments(c *gin.Context) {
 //	@Param			request	body		dto.HistoryAttachmentUploadRequest	true	"附件元信息与权属说明"
 //	@Success		200		{object}	response.Body{data=dto.HistoryAttachmentUploadResult}
 //	@Failure		400		{object}	response.Body	"参数不正确"
+//	@Failure		401		{object}	response.Body	"未登录或令牌失效"
 //	@Failure		403		{object}	response.Body	"权限不足"
 //	@Failure		404		{object}	response.Body	"院史内容不存在"
 //	@Failure		409		{object}	response.Body	"投稿当前状态不允许此操作"
 //	@Failure		413		{object}	response.Body	"附件超过 10 MB 或单次投稿超过 6 个附件"
 //	@Failure		415		{object}	response.Body	"附件类型不支持，仅支持 JPG、PNG、WebP、PDF"
+//	@Failure		500		{object}	response.Body	"服务器内部错误"
 //	@Failure		503		{object}	response.Body	"存储或数据库不可用"
 //	@Security		BearerAuth
 //	@Router			/history/contributions/{id}/attachments/upload-url [post]
@@ -476,7 +504,7 @@ func (h *HistoryHandler) RequestAttachmentUpload(c *gin.Context) {
 	}
 	result, err := h.history.RequestAttachmentUpload(c.Request.Context(), *access, contributionID, req)
 	if err != nil {
-		h.writeError(c, err)
+		respondErrorWith(c, err, historyErrors)
 		return
 	}
 	response.Success(c, result)
@@ -491,8 +519,11 @@ func (h *HistoryHandler) RequestAttachmentUpload(c *gin.Context) {
 //	@Param			id				path		integer	true	"投稿 ID"
 //	@Param			attachmentId	path		integer	true	"附件 ID"
 //	@Success		200				{object}	response.Body{data=dto.ConfirmedResult}
+//	@Failure		400				{object}	response.Body	"附件 ID 无效"
+//	@Failure		401				{object}	response.Body	"未登录或令牌失效"
 //	@Failure		403				{object}	response.Body	"权限不足"
 //	@Failure		404				{object}	response.Body	"院史内容不存在或附件不存在"
+//	@Failure		500				{object}	response.Body	"服务器内部错误"
 //	@Failure		503				{object}	response.Body	"存储或数据库不可用"
 //	@Security		BearerAuth
 //	@Router			/history/contributions/{id}/attachments/{attachmentId}/confirm [post]
@@ -511,7 +542,7 @@ func (h *HistoryHandler) ConfirmAttachmentUpload(c *gin.Context) {
 		return
 	}
 	if err := h.history.ConfirmAttachmentUpload(c.Request.Context(), *access, contributionID, attachmentID); err != nil {
-		h.writeError(c, err)
+		respondErrorWith(c, err, historyErrors)
 		return
 	}
 	response.Success(c, dto.ConfirmedResult{Confirmed: true})
@@ -525,9 +556,12 @@ func (h *HistoryHandler) ConfirmAttachmentUpload(c *gin.Context) {
 //	@Param		id				path		integer	true	"投稿 ID"
 //	@Param		attachmentId	path		integer	true	"附件 ID"
 //	@Success	200				{object}	response.Body{data=dto.DeletedResult}
+//	@Failure	400				{object}	response.Body	"附件 ID 无效"
+//	@Failure	401				{object}	response.Body	"未登录或令牌失效"
 //	@Failure	403				{object}	response.Body	"权限不足"
 //	@Failure	404				{object}	response.Body	"院史内容不存在或附件不存在"
 //	@Failure	409				{object}	response.Body	"投稿当前状态不允许此操作"
+//	@Failure	500				{object}	response.Body	"服务器内部错误"
 //	@Failure	503				{object}	response.Body	"存储或数据库不可用"
 //	@Security	BearerAuth
 //	@Router		/history/contributions/{id}/attachments/{attachmentId} [delete]
@@ -546,7 +580,7 @@ func (h *HistoryHandler) DeleteAttachment(c *gin.Context) {
 		return
 	}
 	if err := h.history.DeleteAttachment(c.Request.Context(), *access, contributionID, attachmentID); err != nil {
-		h.writeError(c, err)
+		respondErrorWith(c, err, historyErrors)
 		return
 	}
 	response.Success(c, dto.DeletedResult{Deleted: true})
@@ -563,9 +597,11 @@ func (h *HistoryHandler) DeleteAttachment(c *gin.Context) {
 //	@Param		request			body		dto.HistoryAttachmentUpdateRequest	true	"附件描述与权属说明"
 //	@Success	200				{object}	response.Body{data=dto.UpdatedResult}
 //	@Failure	400				{object}	response.Body	"参数不正确"
+//	@Failure	401				{object}	response.Body	"未登录或令牌失效"
 //	@Failure	403				{object}	response.Body	"权限不足"
 //	@Failure	404				{object}	response.Body	"院史内容不存在或附件不存在"
 //	@Failure	409				{object}	response.Body	"投稿当前状态不允许此操作"
+//	@Failure	500				{object}	response.Body	"服务器内部错误"
 //	@Failure	503				{object}	response.Body	"数据库不可用"
 //	@Security	BearerAuth
 //	@Router		/history/contributions/{id}/attachments/{attachmentId} [put]
@@ -589,7 +625,7 @@ func (h *HistoryHandler) UpdateAttachment(c *gin.Context) {
 		return
 	}
 	if err := h.history.UpdateAttachment(c.Request.Context(), *access, contributionID, attachmentID, req); err != nil {
-		h.writeError(c, err)
+		respondErrorWith(c, err, historyErrors)
 		return
 	}
 	response.Success(c, dto.UpdatedResult{Updated: true})
@@ -604,8 +640,11 @@ func (h *HistoryHandler) UpdateAttachment(c *gin.Context) {
 //	@Param			id				path		integer	true	"投稿 ID"
 //	@Param			attachmentId	path		integer	true	"附件 ID"
 //	@Success		200				{object}	response.Body{data=dto.HistoryAttachmentDownloadResult}
+//	@Failure		400				{object}	response.Body	"附件 ID 无效"
+//	@Failure		401				{object}	response.Body	"未登录或令牌失效"
 //	@Failure		403				{object}	response.Body	"权限不足"
 //	@Failure		404				{object}	response.Body	"院史内容不存在或附件不存在"
+//	@Failure		500				{object}	response.Body	"服务器内部错误"
 //	@Failure		503				{object}	response.Body	"存储或数据库不可用"
 //	@Security		BearerAuth
 //	@Router			/history/contributions/{id}/attachments/{attachmentId}/download [get]
@@ -625,7 +664,7 @@ func (h *HistoryHandler) AttachmentDownloadURL(c *gin.Context) {
 	}
 	result, err := h.history.AttachmentDownloadURL(c.Request.Context(), *access, contributionID, attachmentID)
 	if err != nil {
-		h.writeError(c, err)
+		respondErrorWith(c, err, historyErrors)
 		return
 	}
 	response.Success(c, result)
@@ -638,29 +677,4 @@ func historyID(c *gin.Context, key string) (uint64, bool) {
 		return 0, false
 	}
 	return id, true
-}
-
-func (h *HistoryHandler) writeError(c *gin.Context, err error) {
-	switch {
-	case errors.Is(err, common.ErrPermissionDenied):
-		response.Fail(c, http.StatusForbidden, response.CodeForbidden, "权限不足")
-	case service.IsHistoryNotFound(err), errors.Is(err, common.ErrHistoryAttachmentNotFound):
-		response.Fail(c, http.StatusNotFound, response.CodeNotFound, "院史内容不存在")
-	case errors.Is(err, common.ErrInvalidHistoryState):
-		response.Fail(c, http.StatusConflict, response.CodeBadRequest, "投稿当前状态不允许此操作")
-	case errors.Is(err, common.ErrInvalidRequest):
-		response.Fail(c, http.StatusBadRequest, response.CodeBadRequest, "请求参数不正确")
-	case errors.Is(err, common.ErrAlumniNotFound):
-		response.Fail(c, http.StatusNotFound, response.CodeNotFound, "未找到校友档案")
-	case errors.Is(err, common.ErrDatabaseUnavailable):
-		response.Fail(c, http.StatusServiceUnavailable, response.CodeServiceUnavailable, "database is unavailable")
-	case errors.Is(err, common.ErrStorageUnavailable):
-		response.Fail(c, http.StatusServiceUnavailable, response.CodeServiceUnavailable, "storage is unavailable")
-	case errors.Is(err, common.ErrFileTypeNotAllowed):
-		response.Fail(c, http.StatusUnsupportedMediaType, response.CodeFileTypeNotAllowed, "仅支持 JPG、PNG、WebP、PDF")
-	case errors.Is(err, common.ErrFileTooLarge):
-		response.Fail(c, http.StatusRequestEntityTooLarge, response.CodeFileTooLarge, "附件超过 10 MB 或单次投稿超过 6 个附件")
-	default:
-		response.Fail(c, http.StatusInternalServerError, response.CodeInternalError, "internal server error")
-	}
 }
